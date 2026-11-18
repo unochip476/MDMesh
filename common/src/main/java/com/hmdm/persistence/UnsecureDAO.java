@@ -150,6 +150,35 @@ public class UnsecureDAO {
         return user;
     }
 
+    /**
+     * Whether {@code password} (what a client sent: the MD5 of the password, in hex) is {@code user}'s password.
+     * Every check of a user's password goes through here: the console and API sign-ins, and the current password a
+     * signed-in user confirms. A stored hash in an older format (legacy SHA-1, or bcrypt below the current cost) that
+     * just matched is replaced with a current bcrypt one. Only the hash changes, not the sessions, and only while
+     * the row still holds the hash that was checked, so a password changed meanwhile is never overwritten. A failure
+     * to store it is logged and the check still succeeds: the old hash keeps working.
+     *
+     * @param user the account, with its stored hash; null fails, at the cost of a check for a real account.
+     */
+    public boolean checkPasswordUnsecure(User user, String password) {
+        String stored = user == null ? null : user.getPassword();
+        if (!PasswordUtil.passwordMatch(password, stored)) {
+            return false;
+        }
+        if (PasswordUtil.needsRehash(stored) && PasswordUtil.isMd5Hex(password)) {
+            try {
+                String upgraded = PasswordUtil.getHashFromMd5(password);
+                if (userMapper.upgradePasswordHash(user.getId(), stored, upgraded) == 1) {
+                    user.setPassword(upgraded);
+                    logger.info("Stored the password of user {} as bcrypt", user.getLogin());
+                }
+            } catch (RuntimeException e) {
+                logger.warn("Could not store the password of user {} as bcrypt", user.getLogin(), e);
+            }
+        }
+        return true;
+    }
+
     public List<User> findAllWithOldPassword() {
         return userMapper.findAllWithOldPassword();
     }
@@ -160,6 +189,16 @@ public class UnsecureDAO {
         } else {
             userMapper.updateUserMainDetails(user);
         }
+    }
+
+    /**
+     * Replaces a stored password hash with [newHash] only while the row still holds [oldHash], so a password set in
+     * the meantime is never overwritten. Sessions are untouched: the password itself doesn't change.
+     *
+     * @return whether the row was updated
+     */
+    public boolean upgradePasswordHashUnsecure(Integer id, String oldHash, String newHash) {
+        return userMapper.upgradePasswordHash(id, oldHash, newHash) == 1;
     }
 
     /**
@@ -251,6 +290,18 @@ public class UnsecureDAO {
 
     public Configuration getConfigurationById(Integer id) {
         return this.configurationMapper.getConfigurationById(id);
+    }
+
+    /**
+     * The customer's configurations whose managed kiosk background image has these bytes: id, customer and the image
+     * columns only (KioskCommandImages).
+     */
+    public List<Configuration> getManagedBackgroundImageConfigurations(int customerId, String sha256) {
+        return this.configurationMapper.getManagedBackgroundImageConfigurations(customerId, sha256);
+    }
+
+    public List<ManagedAppPermission> getManagedAppPermissions(Integer configurationId) {
+        return this.configurationMapper.getManagedAppPermissions(configurationId);
     }
 
     @Transactional
@@ -606,10 +657,10 @@ public class UnsecureDAO {
         }
     }
 
+    @Transactional
     public Device createNewDeviceOnDemand(String deviceId, DeviceCreateOptions createOptions) {
         int customerId = DEFAULT_CUSTOMER_ID;
         int deviceLimit = 0;
-        int deviceCount = 0;
         if (!isSingleCustomer()) {
             if (createOptions.getCustomer() == null) {
                 logger.warn("Customer is not set, device not created");
@@ -623,15 +674,6 @@ public class UnsecureDAO {
                 return null;
             }
             deviceLimit = customer.getDeviceLimit();
-            Long deviceCountLong = deviceMapper.countAllDevicesForCustomer(customerId);
-            if (deviceCountLong != null) {
-                deviceCount = deviceCountLong.intValue();
-            }
-        }
-
-        if (deviceLimit != 0 && deviceCount >= deviceLimit) {
-            logger.warn("New device " + deviceId + " not created by customer " + customerId + ": license limit");
-            return null;
         }
 
         Settings settings = getSettings(customerId);
@@ -695,6 +737,16 @@ public class UnsecureDAO {
             }
         }
 
+        // The limit, counted under the per-customer lock every device-adding path shares (CustomerDeviceLimit), in
+        // this method's transaction with the insert: concurrent adds can't together pass it.
+        final int limitCustomerId = customerId;
+        if (!CustomerDeviceLimit.roomForOne(deviceLimit, () -> deviceMapper.lockCustomerDevices(limitCustomerId), () -> {
+            Long n = deviceMapper.countAllDevicesForCustomer(limitCustomerId);
+            return n == null ? 0L : n;
+        })) {
+            logger.warn("New device " + deviceId + " not created by customer " + customerId + ": license limit");
+            return null;
+        }
         newDevice.setNumber(deviceId);
         newDevice.setLastUpdate(0L);
         insertDevice(newDevice);
@@ -709,6 +761,11 @@ public class UnsecureDAO {
 
     public UserRole findRoleByNameUnsecure(String name) {
         return userMapper.findUserRoleByName(name);
+    }
+
+    /** An uploaded file of any customer, by id; null when there is none. */
+    public UploadedFile getUploadedFileById(Integer id) {
+        return id == null ? null : uploadedFileMapper.findById(id);
     }
 
     public UploadedFile getUploadedFileByPath(Integer customerId, String path) {

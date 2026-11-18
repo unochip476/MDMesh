@@ -88,6 +88,9 @@ public class AuditRuleSpellingTest {
         sample(ResourceAuditInfo.DEVICE_COMMAND, "POST", "/rest/private/agent/v1/devices/h0001/commands");
         sample(ResourceAuditInfo.BULK_DEVICE_COMMAND, "POST", "/rest/private/agent/v1/bulk/commands");
         sample(ResourceAuditInfo.SYNC_DEVICE_APPS, "POST", "/rest/private/agent/v1/devices/h0001/syncApps");
+        sample(ResourceAuditInfo.RETRY_DEVICE_CONFIG, "POST", "/rest/private/agent/v1/devices/h0001/retryConfig");
+        sample(ResourceAuditInfo.MINT_ENROLL_TOKEN, "POST", "/rest/private/agent/v1/token");
+        sample(ResourceAuditInfo.REVOKE_ENROLL_TOKENS, "POST", "/rest/private/agent/v1/token/revoke-all");
     }
 
     private static void sample(ResourceAuditInfo rule, String method, String path) {
@@ -278,6 +281,10 @@ public class AuditRuleSpellingTest {
         Set<Class<?>> scanned = new ResourceConfig().packages(PluginList.PACKAGES.toArray(new String[0])).getClasses();
         int methods = 0;
         for (Class<?> type : scanned) {
+            // Exclude nested test fixtures, which are not application resources.
+            if (type.getName().contains("$")) {
+                continue;
+            }
             Path classPath = type.getAnnotation(Path.class);
             if (classPath == null) {
                 continue;

@@ -95,6 +95,20 @@ public class UserResource {
         this.loginThrottle = loginThrottle;
     }
 
+    /** Capabilities are computed by the server; the console never guesses the configured org-admin role ID. */
+    @GET
+    @Path("/management")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response management() {
+        return SecurityContext.get().getCurrentUser().map(u -> {
+            boolean admin = u.isSuperAdmin() || userDAO.isOrgAdmin(u);
+            java.util.Map<String, Boolean> capabilities = new java.util.LinkedHashMap<>();
+            capabilities.put("users", admin);
+            capabilities.put("roles", u.isSuperAdmin() || (admin && unsecureDAO.isSingleCustomer()));
+            return Response.OK(capabilities);
+        }).orElse(Response.PERMISSION_DENIED());
+    }
+
     // =================================================================================================================
     @ApiOperation(
             value = "Get user details",
@@ -240,6 +254,14 @@ public class UserResource {
                 logger.warn("Failed to update user {}: must be org admin or superadmin", user.getLogin());
                 return Response.PERMISSION_DENIED();
             }
+            if (user.getLogin() == null || user.getLogin().trim().isEmpty()) {
+                return Response.ERROR("error.user.login");
+            }
+            user.setLogin(user.getLogin().trim());
+            if ((user.getId() == null || (user.getNewPassword() != null && !user.getNewPassword().isEmpty())) &&
+                    !PasswordUtil.isMd5Hex(user.getNewPassword())) {
+                return Response.ERROR("error.password.empty");
+            }
             try {
                 if (!this.userDAO.canGrantRole(user.getUserRole())) {
                     logger.warn("Failed to update user {}: role not allowed for {}", user.getLogin(), u.getLogin());
@@ -257,6 +279,7 @@ public class UserResource {
                         return Response.ERROR("error.user.not.found");
                     }
                     user.setCustomerId(target.getCustomerId());
+                    user.setPasswordReset(target.isPasswordReset());
                 }
                 String userEmail = user.getEmail();
                 if (userEmail != null && !userEmail.equals("")) {
@@ -453,6 +476,9 @@ public class UserResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response updatePasswordBySuperAdmin(User user) {
         if (SecurityContext.get().isSuperAdmin()) {
+            if (!PasswordUtil.isMd5Hex(user.getNewPassword())) {
+                return Response.ERROR("error.password.empty");
+            }
             user.setNewPassword(PasswordUtil.getHashFromMd5(user.getNewPassword()));
             userDAO.updatePasswordBySuperAdmin(user);
             return Response.OK("success.operation.completed");
@@ -517,7 +543,7 @@ public class UserResource {
         if (!verdict.allowed()) {
             return Response.ERROR(AuthResource.TOO_MANY_ATTEMPTS);
         }
-        if (!PasswordUtil.passwordMatch(password, dbUser.getPassword())) {
+        if (!unsecureDAO.checkPasswordUnsecure(dbUser, password)) {
             return Response.ERROR("error.password.wrong");
         }
         loginThrottle.succeeded(verdict.attempt());
@@ -535,8 +561,9 @@ public class UserResource {
             return refused;
         }
 
-        if (user.getNewPassword() == null || user.getNewPassword().isEmpty()) {
-            logger.warn("Failed to update password for {}: new password is empty", user.getLogin());
+        if (!PasswordUtil.isMd5Hex(user.getNewPassword())) {
+            // The clients send the new password's MD5 in hex, as at sign-in; that is all a password is stored from
+            logger.warn("Failed to update password for {}: new password is empty or not an MD5", user.getLogin());
             return Response.ERROR("error.password.empty");
         }
 

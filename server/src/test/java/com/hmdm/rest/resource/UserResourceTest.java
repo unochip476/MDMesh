@@ -8,6 +8,7 @@ import com.hmdm.persistence.domain.User;
 import com.hmdm.persistence.domain.UserRole;
 import com.hmdm.persistence.domain.UserRolePermission;
 import com.hmdm.persistence.mapper.UserMapper;
+import com.hmdm.rest.json.LookupItem;
 import com.hmdm.rest.json.Response;
 import com.hmdm.security.LoginThrottle;
 import com.hmdm.security.SecurityContext;
@@ -40,6 +41,8 @@ public class UserResourceTest {
     private static final int OTHER_TENANT = 3;
 
     private static final String PASSWORD_MD5 = "5F4DCC3B5AA765D61D8327DEB882CF99";
+    /** Hashed once: bcrypt is slow on purpose. */
+    private static final String PASSWORD_HASH = PasswordUtil.getHashFromMd5(PASSWORD_MD5);
 
     private static final UserRole SUPER_ADMIN = role(1, true);
     private static final UserRole ORG_ADMIN = role(2, false);
@@ -49,6 +52,7 @@ public class UserResourceTest {
     private final Map<Integer, User> users = new LinkedHashMap<>();
     private final List<String> writes = new ArrayList<>();
     private final List<User> written = new ArrayList<>();
+    private final List<String> accessWrites = new ArrayList<>();
 
     private UserResource resource;
     private LoginThrottle throttle;
@@ -89,6 +93,27 @@ public class UserResourceTest {
     @After
     public void tearDown() {
         SecurityContext.release();
+    }
+
+    @Test
+    public void managementCapabilitiesFollowTheServerRules() {
+        signIn(tenantUser);
+        assertEquals(Boolean.FALSE, ((Map<?, ?>) resource.management().getData()).get("users"));
+        signIn(orgAdmin);
+        assertEquals(Boolean.TRUE, ((Map<?, ?>) resource.management().getData()).get("users"));
+        assertEquals(Boolean.TRUE, ((Map<?, ?>) resource.management().getData()).get("roles"));
+        multiTenant = true;
+        assertEquals(Boolean.FALSE, ((Map<?, ?>) resource.management().getData()).get("roles"));
+        signIn(superAdmin);
+        assertEquals(Boolean.TRUE, ((Map<?, ?>) resource.management().getData()).get("roles"));
+    }
+
+    @Test
+    public void editingAnAccountWithoutAPasswordPreservesItsPendingReset() {
+        tenantUser.setPasswordReset(true);
+        signIn(orgAdmin);
+        assertEquals(Response.ResponseStatus.OK, resource.updateUser(edit(tenantUser, USER)).getStatus());
+        assertTrue(written.get(0).isPasswordReset());
     }
 
     // ---- account secrets ----------------------------------------------------------------------------------------------
@@ -147,6 +172,35 @@ public class UserResourceTest {
         assertEquals(Response.ResponseStatus.OK, response.getStatus());
         assertEquals("insert", writes.get(0));
         assertEquals(TENANT, written.get(0).getCustomerId());
+    }
+
+    @Test
+    public void aNewRestrictedAccountGetsTheSelectedGroupsAndConfigurations() {
+        signIn(orgAdmin);
+        User request = newUser("newop", USER);
+        request.setAllDevicesAvailable(false);
+        request.setAllConfigAvailable(false);
+        request.setGroups(java.util.Collections.singletonList(new LookupItem(9, "Warehouse")));
+        request.setConfigurations(java.util.Collections.singletonList(new LookupItem(4, "Kiosk")));
+
+        assertEquals(Response.ResponseStatus.OK, resource.updateUser(request).getStatus());
+
+        assertEquals(java.util.Arrays.asList("insertUserDeviceGroupsAccess:[9]", "insertUserConfigurationAccess:[4]"),
+                accessWrites);
+    }
+
+    @Test
+    public void aNewUnrestrictedAccountGetsNoAccessLists() {
+        signIn(orgAdmin);
+        User request = newUser("newop", USER);
+        request.setAllDevicesAvailable(true);
+        request.setAllConfigAvailable(true);
+        request.setGroups(java.util.Collections.singletonList(new LookupItem(9, "Warehouse")));
+        request.setConfigurations(java.util.Collections.singletonList(new LookupItem(4, "Kiosk")));
+
+        assertEquals(Response.ResponseStatus.OK, resource.updateUser(request).getStatus());
+
+        assertTrue(accessWrites.isEmpty());
     }
 
     // ---- PUT /private/users: target of an update ---------------------------------------------------------------------
@@ -349,6 +403,53 @@ public class UserResourceTest {
         assertEquals(Response.ResponseStatus.OK, response.getStatus());
         assertEquals(java.util.Collections.singletonList("updatePassword"), writes);
         assertEquals(tenantUser.getId(), written.get(0).getId());
+    }
+
+    @Test
+    public void aLegacyCurrentPasswordIsAcceptedAndStoredAsBcrypt() {
+        tenantUser.setPassword(com.hmdm.util.CryptoUtil.getSHA1String(PASSWORD_MD5 + "5YdSYHyg2U"));  // 0.4.x
+        signIn(tenantUser);
+        User request = new User();
+        request.setId(tenantUser.getId());
+        request.setOldPassword(PASSWORD_MD5);
+        request.setNewPassword("0123456789ABCDEF0123456789ABCDEF");
+
+        Response response = resource.updatePassword(request, null);
+
+        assertEquals(Response.ResponseStatus.OK, response.getStatus());
+        assertEquals(java.util.Arrays.asList("upgradePasswordHash", "updatePassword"), writes);
+        String stored = written.get(0).getPassword();
+        assertTrue(stored, PasswordUtil.isBcrypt(stored));
+        assertTrue(PasswordUtil.passwordMatch("0123456789ABCDEF0123456789ABCDEF", stored));
+    }
+
+    @Test
+    public void ownPasswordChangeRefusesANewPasswordThatIsNoMd5() {
+        signIn(tenantUser);
+        User request = new User();
+        request.setId(tenantUser.getId());
+        request.setOldPassword(PASSWORD_MD5);
+        request.setNewPassword("plain text");
+
+        Response response = resource.updatePassword(request, null);
+
+        assertEquals("error.password.empty", response.getMessage());
+        assertTrue(writes.isEmpty());
+    }
+
+    @Test
+    public void aSuperAdminPasswordSetRefusesANewPasswordThatIsNoMd5() {
+        signIn(superAdmin);
+        for (String bad : new String[]{null, "", "plain text", PASSWORD_MD5 + "0"}) {
+            User request = new User();
+            request.setId(tenantUser.getId());
+            request.setNewPassword(bad);
+
+            Response response = resource.updatePasswordBySuperAdmin(request);
+
+            assertEquals(bad, "error.password.empty", response.getMessage());
+        }
+        assertTrue(writes.isEmpty());
     }
 
     @Test
@@ -738,7 +839,7 @@ public class UserResourceTest {
         user.setEmail(login + "@example.com");
         user.setCustomerId(customerId);
         user.setUserRole(role);
-        user.setPassword(PasswordUtil.getHashFromMd5(PASSWORD_MD5));
+        user.setPassword(PASSWORD_HASH);
         user.setAuthToken("token-" + id);
         user.setPasswordResetToken("reset-" + id);
         user.setTwoFactorSecret("totp-" + id);
@@ -785,6 +886,7 @@ public class UserResourceTest {
         user.setUserRole(source.getUserRole());
         user.setAuthToken(source.getAuthToken());
         user.setPasswordResetToken(source.getPasswordResetToken());
+        user.setPasswordReset(source.isPasswordReset());
         user.setTwoFactorSecret(source.getTwoFactorSecret());
         user.setAuthData(source.getAuthData());
         user.setAllDevicesAvailable(source.isAllDevicesAvailable());
@@ -864,10 +966,21 @@ public class UserResourceTest {
                         case "setNewPassword":
                             persist(method.getName(), (User) args[0]);
                             return null;
+                        case "upgradePasswordHash": {
+                            writes.add("upgradePasswordHash");
+                            User u = users.get((Integer) args[0]);
+                            if (u == null || !u.getPassword().equals(args[1])) {
+                                return 0;
+                            }
+                            u.setPassword((String) args[2]);
+                            return 1;
+                        }
                         case "removeDeviceGroupsAccessByUserId":
                         case "removeConfigurationAccessByUserId":
+                            return null;
                         case "insertUserDeviceGroupsAccess":
                         case "insertUserConfigurationAccess":
+                            accessWrites.add(method.getName() + ":" + args[1]);
                             return null;
                         case "toString":
                             return "FakeUserMapper";

@@ -8,12 +8,26 @@ export interface ConfigStatus {
   inSync: boolean;
   supported: boolean;
   lastCommand?: { id: number; status: string; detail?: string | null; createdAt?: number; completedAt?: number } | null;
+  /**
+   * The kiosk background image the device's configuration specifies (absent without one, and on older servers). Not
+   * what the device shows: agents don't report that yet.
+   */
+  kioskBackgroundImage?: {
+    url: string;
+    sha256: string;
+    /** As config.apply 1.10 sends them: only when not the default (fill, centre). */
+    fit?: 'fit';
+    focalX?: number;
+    focalY?: number;
+  } | null;
 }
 
 export interface ConfigSyncSummary {
   configurationId: number; total: number; inSync: number; outOfSync: number; unsupported: number; neverSeen: number;
   /** Of inSync: devices whose latest config.apply deferred some settings (absent on older servers). */
   deferred?: number;
+  /** Wiped devices still on this configuration: outside total, but they block deleting it (absent on older servers). */
+  wiped?: number;
 }
 
 /** Shape of `lastCommand.detail` for config.apply (proto/payloads/config-apply-result.schema.json). */

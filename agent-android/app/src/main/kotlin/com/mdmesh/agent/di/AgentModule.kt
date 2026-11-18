@@ -32,11 +32,14 @@ import com.mdmesh.core.command.handlers.DeviceWipeHandler
 import com.mdmesh.core.config.ConfigApplier
 import com.mdmesh.core.location.LocationModeStore
 import com.mdmesh.core.power.PowerModeStore
+import com.mdmesh.core.command.handlers.KioskClearPinLockoutHandler
 import com.mdmesh.core.command.handlers.KioskEnterHandler
 import com.mdmesh.core.command.handlers.KioskExitHandler
 import com.mdmesh.core.kiosk.AndroidKioskHomeSwitch
 import com.mdmesh.core.kiosk.ConfiguredSafeModeSetting
 import com.mdmesh.core.kiosk.KioskApplier
+import com.mdmesh.core.kiosk.KioskBackgroundPrefetchWorker
+import com.mdmesh.core.kiosk.SharedPrefsExitJournal
 import com.mdmesh.core.command.handlers.PolicyApplyHandler
 import com.mdmesh.core.device.AppInventoryCollector
 import com.mdmesh.core.device.HardwareIdCollector
@@ -47,6 +50,7 @@ import com.mdmesh.core.install.InstallManager
 import com.mdmesh.core.state.DeviceStateCollector
 import com.mdmesh.core.state.DeviceStateSource
 import com.mdmesh.core.store.ConfigStateStore
+import com.mdmesh.core.store.configuredKiosk
 import com.mdmesh.core.store.DataStoreKioskStateStore
 import com.mdmesh.core.store.KioskStateStore
 import com.mdmesh.core.store.SharedPrefsConfigStateStore
@@ -61,6 +65,9 @@ import com.mdmesh.core.telemetry.TelemetrySource
 import com.mdmesh.proto.AppManagement
 import com.mdmesh.proto.DeviceAction
 import com.mdmesh.kiosk.CrashLoopGuard
+import com.mdmesh.kiosk.Boot
+import com.mdmesh.kiosk.HoldStore
+import com.mdmesh.kiosk.SharedPrefsHoldStore
 import com.mdmesh.kiosk.ExitPinGate
 import com.mdmesh.kiosk.FaultStore
 import com.mdmesh.kiosk.KioskController
@@ -72,6 +79,8 @@ import com.mdmesh.oem.GenericOemAdapter
 import com.mdmesh.oem.KnoxAdapter
 import com.mdmesh.oem.OemAdapter
 import com.mdmesh.policy.CapabilityRegistry
+import com.mdmesh.policy.AppRuntimePermissions
+import com.mdmesh.policy.DeviceOwnerAppRuntimePermissions
 import com.mdmesh.policy.wifi.AndroidWifiRadio
 import com.mdmesh.policy.wifi.DpmHandle
 import com.mdmesh.policy.wifi.SharedPrefsWifiRadioOffState
@@ -83,6 +92,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 
 /**
  * Assembles the device-specific capability graph and binds it to the `:core`
@@ -221,6 +231,11 @@ object AgentModule {
     @Singleton
     fun provideCrashLoopGuard(store: FaultStore): CrashLoopGuard = CrashLoopGuard(store)
 
+    /** The kiosk launcher's crash-loop hold, saved next to the crash counter so it outlives the activity. */
+    @Provides
+    @Singleton
+    fun provideHoldStore(@ApplicationContext context: Context): HoldStore = SharedPrefsHoldStore(context)
+
     @Provides
     @Singleton
     fun providePinAttemptStore(@ApplicationContext context: Context): PinAttemptStore =
@@ -236,8 +251,8 @@ object AgentModule {
 
     @Provides
     @IntoSet
-    fun provideAppInstallHandler(installManager: InstallManager): CommandHandler =
-        AppInstallHandler(installManager)
+    fun provideAppInstallHandler(installManager: InstallManager, applier: ConfigApplier): CommandHandler =
+        AppInstallHandler(installManager) { pkg -> applier.applyAfterInstall(pkg) }
 
     @Provides
     @IntoSet
@@ -276,6 +291,13 @@ object AgentModule {
         return KioskApplier(
             kiosk, store, AndroidKioskHomeSwitch(context, home), home,
             safeMode = ConfiguredSafeModeSetting(configStore),
+            journal = SharedPrefsExitJournal(context),
+            // An exit cut off midway is never finished while the configuration says kiosk on.
+            desiredKioskOn = { configStore.configuredKiosk() != null },
+            io = Dispatchers.IO,
+            onEntered = { p -> KioskBackgroundPrefetchWorker.follow(context, p.theme.backgroundImage) },
+            onExited = { KioskBackgroundPrefetchWorker.cancel(context) },
+            bootId = { Boot.count(context) },
             isLockTaskActive = { kiosk.isLocked(context) },
         )
     }
@@ -285,6 +307,9 @@ object AgentModule {
 
     @Provides @IntoSet
     fun provideKioskExitHandler(applier: KioskApplier): CommandHandler = KioskExitHandler(applier)
+
+    @Provides @IntoSet
+    fun provideKioskClearPinLockoutHandler(gate: ExitPinGate): CommandHandler = KioskClearPinLockoutHandler(gate)
 
     @Provides
     @IntoSet
@@ -351,13 +376,21 @@ object AgentModule {
 
     @Provides
     @Singleton
+    @Suppress("LongParameterList") // Hilt's explicit configuration-section bindings make this wiring auditable.
     fun provideConfigApplier(
         registry: CapabilityRegistry,
         kiosk: KioskApplier,
         location: LocationModeStore,
         store: ConfigStateStore,
         power: PowerModeStore,
-    ): ConfigApplier = ConfigApplier(registry::togglePolicies, kiosk, location::set, store, setPowerMode = power::set)
+        appPermissions: AppRuntimePermissions,
+    ): ConfigApplier = ConfigApplier(registry::togglePolicies, kiosk, location::set, store,
+        setPowerMode = power::set, appPermissions = appPermissions)
+
+    @Provides
+    @Singleton
+    fun provideAppRuntimePermissions(@ApplicationContext context: Context, handle: DpmHandle): AppRuntimePermissions =
+        DeviceOwnerAppRuntimePermissions(context, handle)
 
     @Provides
     @IntoSet
