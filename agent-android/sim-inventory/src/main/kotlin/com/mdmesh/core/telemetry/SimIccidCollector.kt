@@ -16,10 +16,23 @@ import javax.inject.Singleton
 @Singleton
 class SimIccidCollector @Inject constructor(
     @ApplicationContext private val context: Context,
-) {
+) : SimInventorySource {
     @SuppressLint("MissingPermission", "HardwareIds")
     @Suppress("DEPRECATION")
-    internal fun collect(): List<SimIdentity> {
+    override fun collect(): List<com.mdmesh.proto.SimSubscriptionInfo> =
+        collectRecords().map {
+            com.mdmesh.proto.SimSubscriptionInfo(
+                iccid = it.iccid,
+                slotIndex = it.slotIndex,
+                subscriptionId = it.subscriptionId,
+                embedded = it.embedded,
+                carrierName = it.carrierName,
+            )
+        }
+
+    @SuppressLint("MissingPermission", "HardwareIds")
+    @Suppress("DEPRECATION")
+    private fun collectRecords(): List<SimIdentity> {
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE)
             as? TelephonyManager ?: return emptyList()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {

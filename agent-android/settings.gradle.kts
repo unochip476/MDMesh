@@ -29,3 +29,5 @@ include(":kiosk")
 include(":remote")
 include(":oem")
 include(":proto")
+
+include(":sim-inventory")
