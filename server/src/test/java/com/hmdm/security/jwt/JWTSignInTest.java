@@ -349,12 +349,11 @@ public class JWTSignInTest {
         com.hmdm.testsupport.FakeSessions sessions =
                 new com.hmdm.testsupport.FakeSessions();
 
-        com.hmdm.testsupport.FakeSessions.Session session =
-                sessions.existing("synthetic-session");
+        com.hmdm.security.ConsoleSession.start(
+                sessions.request(), users.get("plain"));
 
-        session.attributes.put(
-                com.hmdm.rest.filter.AuthFilter.sessionCredentials,
-                users.get("plain"));
+        com.hmdm.testsupport.FakeSessions.Session session =
+                sessions.current();
 
         if (expired) {
             session.invalidated = true;
