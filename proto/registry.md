@@ -22,7 +22,7 @@ Advertised only when the device has a working strategy for it (`CapabilityRegist
 | `camera` | allow/block all camera access | 24 | `false` disables every camera for the managed user; `true` restores access. From agent 0.5.0, omitting the key after a block also restores access; older agents keep a prior block, so send `true` (Allow) to lift it. Device Owner only. |
 | `locationServices` | turn Android Location services on/off | 30 | Device Owner only. While managed, MDMesh also blocks the user from changing the global Location setting; when it becomes unmanaged it restores that Settings control but leaves the current on/off state. This is separate from the `location` telemetry section. |
 | `screenshots` | disable screenshots | 24 | |
-| `factoryReset` | block/restore the user-initiated factory reset | 24 | `UserManager.DISALLOW_FACTORY_RESET`; Device Owner only; does **not** cover a wipe from recovery mode or fastboot. Not to be confused with `factoryResetProtection` below. |
+| `factoryReset` | block/restore the user-initiated factory reset | 24 | `UserManager.DISALLOW_FACTORY_RESET`; Device Owner only; does **not** cover a wipe from recovery mode or fastboot. `device.wipe` lifts it first, since some vendor recoveries enforce it (#222). Not to be confused with `factoryResetProtection` below. |
 | `safeBoot` | block/restore rebooting into Safe Mode | 24 | `UserManager.DISALLOW_SAFE_BOOT` (API 23); Device Owner only. Closes the Safe-Mode escape from a kiosk. From agent 0.3.7 the kiosk also blocks Safe Mode itself while in kiosk unless the configuration sends `true`, and every `config.apply` re-checks it last, so a block nothing asks for is lifted (a `policy.apply` block lasts until the next `config.apply`, which includes the re-apply at boot). |
 | `gps` | legacy location toggle | 24 | Planned: not advertised. Use `locationServices` for the modern Android Location-services policy. |
 | `mobileData` | mobile data toggle | 24 | Planned: not advertised yet. |
@@ -83,6 +83,14 @@ string, except `configApply` and `kioskClearPinLockout`.
 ## Command types
 
 `requiresCapability` is what the console or server sets when it queues the command.
+
+Order: the server delivers a device's pending commands in the order it queued them, and the agent runs a batch in
+delivery order, one at a time. Enrollment queues nothing. Each check-in queues `config.apply` (when the device's
+configuration changed or it has none applied) before the `app.install` commands its configuration's apps need, so on
+the first check-in the configuration, and with it the kiosk, usually comes before the downloads. This is best effort,
+not a guarantee: when building or queueing `config.apply` fails, when a concurrent check-in queued it first (and so
+delivers it in its own response), or when a command is held back at delivery and sent on a later check-in, the apps
+can arrive first or alone. Agents must not rely on the order: each command stands on its own.
 
 | type | requiresCapability | payload (sketch) |
 |------|--------------------|------------------|

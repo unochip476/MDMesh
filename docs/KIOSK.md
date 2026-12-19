@@ -32,6 +32,17 @@ the configuration gets the same kiosk.
 Devices apply the change at their next check-in, usually within seconds
 ([how configurations are applied](CONFIGURATIONS.md#how-a-configuration-reaches-devices)).
 
+A device enrolled with a QR code enrolls while Android's setup wizard is still on its last pages. Its configuration's
+kiosk waits for the wizard to finish, then starts by itself (agent 0.6.2 or later). A wizard covered by the kiosk
+would never record setup as finished and would come back at every restart. If setup never reports finished, the kiosk
+starts anyway after 30 to about 45 minutes of waiting (later on some phones that hold back background work) or at the
+device's third restart. **Enter kiosk** from the console enters at once, but if the device restarts or its agent is
+updated while setup is still unfinished, the wait applies again.
+
+While it waits, the configuration panel shows the kiosk as **deferred: setup wizard not finished**. That stays after
+the kiosk starts, until the next configuration change or agent update. The device's **Kiosk** row shows whether the
+kiosk is running, from the device's next check-in.
+
 ### One app or a grid of apps
 
 You don't choose the kind of kiosk directly. It follows from the apps:
@@ -77,6 +88,46 @@ if anything goes wrong.
   device's **Activity** in the console shows **Kiosk app keeps closing**.
 - **Launcher grid:** the **MDMesh Kiosk** grid. Closing an app returns to the grid.
 - **Exit:** a visible **Exit kiosk** button at the bottom, or nothing visible (see below).
+
+### While a device is in kiosk
+
+With agent 0.6.0 or later, while a device is in kiosk mode (from its configuration or a custom kiosk):
+
+- **App permissions:** the kiosk's apps get the permissions they ask for (camera, microphone, location and the
+  rest) without Android asking the person at the device. An app permission rule set to **Deny** in the configuration
+  still wins. On Android 12 or later devices set up without letting the admin grant sensor permissions, the agent
+  leaves requests for camera, microphone, location, physical activity and body sensors to Android, and denies the
+  kiosk's apps the background ones (location and body sensors) they don't already have, unless an app permission rule
+  covers them.
+- **Kiosk apps are protected:** they can't be stopped, have their storage cleared, or be uninstalled from the
+  device. An **Uninstall** from the console of an app that is still in the kiosk is refused: take the app out of the
+  kiosk first.
+- **Factory reset** can't be started from the device's settings, whatever the configuration's **Factory reset**
+  says. The console's **Wipe** still works.
+- **Installs from unknown sources** are blocked on the device. Installs from the console still work.
+
+When kiosk mode ends, Android asks again before an app gets a permission (a device that denied them before denies
+them again). The permissions granted in kiosk stay granted, but can be turned off in Android settings. Apps MDMesh
+installed keep theirs fixed, as outside kiosk (see below). The apps can be managed again, and **Factory reset**
+follows the configuration again. A device already in kiosk when its agent updates to 0.6.0 gets all of this at once.
+An agent update while in kiosk briefly takes the device out of lock task; from 0.6.0 it returns to the kiosk by
+itself within seconds.
+
+### App permissions outside kiosk
+
+Outside kiosk, Android asks the person at the device before an app gets a permission such as camera, location,
+contacts or SMS, as it does by default. Apps MDMesh installs are the exception: the agent gives them the permissions
+they declare without a prompt, except background location and background body sensors (use an app permission rule
+for those). On a device that already asked before this release, that covers the apps MDMesh installs or updates from
+then on. An app permission rule always wins.
+
+- An app counts as MDMesh's when the agent installed it, or last updated it. An app later updated by Google Play may
+  ask for permissions the update adds. An app taken out of a configuration but left installed stays MDMesh's.
+- Preinstalled apps and apps from Google Play ask for permissions they don't have yet. On a device nobody uses, run
+  the app in a kiosk, which answers its requests.
+- A device with a kiosk that hasn't started yet (waiting for the setup wizard, for example) keeps its permission
+  setting until the kiosk starts or is removed.
+- On Android 11 and 12, Android may take back permissions from an app left unused for months, as it does for any app.
 
 ## Leaving kiosk mode
 
@@ -164,6 +215,8 @@ admin ends it from the console.
 | What you see | What to check |
 |---|---|
 | Kiosk doesn't start | The device page's configuration panel: the device must be in sync and Device Owner. The device's agent must support configuration sync (**Agent too old** means it doesn't). |
+| Kiosk **deferred: setup wizard not finished** | Check the device's **Kiosk** row: if the kiosk is running, the message stays until the next configuration change. Otherwise finish setup on the device; the kiosk starts by itself, or after the wait. |
+| The setup wizard comes back at each restart, behind or after the kiosk | Setup was never finished, so the kiosk started without it after the wait. Select **Exit kiosk**, finish setup on the device, then select **Return to configured kiosk** or restart the device. |
 | **Return to configured kiosk** is missing or unavailable | The hint under the **Kiosk & apps** buttons says why: for example no configuration, kiosk off in the configuration, no app set to Install and shown in kiosk, or the device is already in that kiosk. |
 | Grid instead of the main app | The main app isn't installed yet, or more than one app is shown in kiosk. Use **Install configuration apps** on the device page. |
 | Home or notifications still available | Check **Home button** and **Notifications**. A custom kiosk always allows them. |

@@ -4,6 +4,7 @@ import { forceSync } from '../api/commands';
 import { listConfigurations, type ConfigurationSummary } from '../api/configurations';
 import type { DeviceView } from '../api/devices';
 import { LOAD_DEVICES_FAILED, useDevices } from '../data/useDevices';
+import { useNow } from '../data/useNow';
 import { CORE_ACTION_ACCESS } from '../ext/core/access';
 import { withCoreDevicesParts } from '../ext/core/lists';
 import { ORDER } from '../ext/core/order';
@@ -233,11 +234,7 @@ export function DevicesPage() {
   }, []);
 
   // Online / offline decays as devices go quiet.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNow(30_000);
 
   // Server-side search (debounced): the list is one request of up to 1000, so the query goes to the API too. Until
   // that answer arrives the loaded list is filtered here; after it, the server's matches are shown as they are (it
@@ -302,7 +299,7 @@ export function DevicesPage() {
         if (type !== 'all' && kind(d) !== type) return false;
         if (dupOnly && dupOf(d) <= 1) return false;
         if (textFilter) {
-          const hay = [d.number, d.description, d.serial, d.imei, d.phone, configName(d), ...(d.groups ?? []).map((g) => g.name)]
+          const hay = [d.number, d.description, d.serial, d.imei, d.info?.imei, ...(d.reportedImeis ?? []), d.phone, configName(d), ...(d.groups ?? []).map((g) => g.name)]
             .filter(Boolean)
             .join(' ')
             .toLowerCase();
@@ -960,7 +957,7 @@ export function DevicesPage() {
         <SearchInput
           className="v2-devices-search"
           aria-label="Search devices"
-          placeholder="Search name, number, configuration"
+          placeholder="Search name, number, IMEI, configuration"
           value={q}
           onChange={setQ}
         />
@@ -1114,11 +1111,15 @@ export function DevicesPage() {
           ids={shown.ids}
           label={shown.label}
           onClose={() => setDialog(null)}
-          onDone={async () => {
+          onDone={async (remaining = []) => {
+            // The devices deleted leave the selection; any not deleted stay selected, to delete again.
+            const keep = new Set(remaining);
             setSelected((prev) => {
-              if (shown.fromSelection) return new Set();
-              const next = new Set(prev);
-              for (const id of shown.ids) next.delete(id);
+              const next = shown.fromSelection ? new Set<number>() : new Set(prev);
+              for (const id of shown.ids) {
+                if (keep.has(id)) next.add(id);
+                else next.delete(id);
+              }
               return next;
             });
             await refreshList();

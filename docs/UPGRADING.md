@@ -13,12 +13,13 @@ Before you update, read the [version notes](#version-notes) for each release you
 ## How updates work
 
 The **supervisor** offers only GitHub releases whose signed manifest verifies. On quick-start installs it also
-applies them: it backs up the database, then rolls back if the new version fails its health check
+applies them: it backs up the database, then rolls back if the new version fails its health check (from 0.6.0's
+updater on, the edge must also stay up)
 ([settings](OPERATIONS.md#updater-supervisor)). If no update shows up, see the `[verify]` line in
 `docker compose logs supervisor` (native: `journalctl -u mdmesh-supervisor`).
 
 If the update on offer skips over a release that fixed security issues (say this server runs 0.5.0, 0.5.1 fixed one,
-and 0.5.2 is on offer), the console says so in amber: the sidebar and Overview cards say the update "includes security
+and 0.6.0 is on offer), the console says so in amber: the sidebar and Overview cards say the update "includes security
 fixes from 0.5.1 that this server is missing", the Settings list marks Updates "Security fixes", and Settings →
 Updates names the releases and links their notes. The list is the signed manifest's `securityReleases` (every release
 whose changelog has a Security section), read only from a manifest that verified; the supervisor reports the skipped
@@ -67,9 +68,13 @@ update ([v0.5.0](#v050)); every update from then on is pinned. If you set `SUPER
 `sudo apt-get install git curl openssl`); as root with `--native` it installs them itself. It comes with 0.5.0: a clone from 0.4.x moves to it once
 with `git fetch --tags && git checkout v0.5.0 && ./setup.sh --update` ([v0.5.0](#v050)). A clone that is on `main` and
 already has `--update` can be ahead of the newest release: over an install, `--update` then stops rather than run
-older code. Wait for the next release and run it then, or pass `--allow-downgrade` to go to the release now.
+older code. Wait for the next release and run it then, or pass `--allow-downgrade` to go to the release now. A clone
+still on a release branch (`release/vX.Y.Z`, squash-merged into the release) is not ahead: `--update` moves it on.
 
-setup.sh takes no backup, so dump the database first ([command](OPERATIONS.md#backups-and-restore)). Don't use
+From 0.6.0, setup.sh dumps the database to `backups/` in the clone before it moves the install to another version, and
+stops before it changes the install when it can't, with the clone left on the new release
+([where the dumps go, what to do then, and how to restore one](OPERATIONS.md#backups-and-restore)).
+The update to 0.6.0 is the first that does: it is 0.6.0's setup.sh that runs it. Don't use
 `docker compose up -d --build` alone: only setup.sh updates `CURRENT_VERSION` and the image tags from the
 checkout's release tag. Without a release tag, it keeps the old values and warns.
 
@@ -91,18 +96,91 @@ sudo ./setup.sh --update --native
 
 From 0.4.x, move the clone to 0.5.0 once with `git fetch --tags && git checkout v0.5.0 && sudo ./setup.sh --update --native` ([v0.5.0](#v050)): 0.4.x has no `--update`.
 
-Choose **Keep** (the default) or **Erase** (type `ERASE`). Keep runs migrations and leaves all data and the
-enrollment secret alone, after a `pg_dump` to `/opt/mdmesh/backups/` ([restore](OPERATIONS.md#backups-and-restore)).
+Over an install, `--update` asks nothing. It shows `MDMesh · native update, <from> → <to>` and keeps the data, the
+base URL and the port, as `-y` does. `<from>` is the release the install runs, as the install recorded it
+(`/etc/mdmesh/installed-version`, or for installs from before that record `CURRENT_VERSION` in `supervisor.env`), never the release
+the clone is on; `?` when it has neither. After a rollback with an older release's installer the record still names
+the newer release until the next run; that is cosmetic. From 0.5.0 it still asks once, because 0.5.0's `--update`
+doesn't tell the installer it is an update: it shows `This host runs v<from>; this clone is on v<to>` under its title.
+Add `-y` to skip the questions. If you answer no there, the install is unchanged but the clone is already on the new
+release: run `sudo ./setup.sh --update --native` again to finish.
+
+Run without `--update` (`sudo ./setup.sh --native`), the installer asks you to type `yes`, then for the base URL and
+the port, then to choose **Keep** (the default) or **Erase** (type `ERASE`). Keep runs migrations and leaves all data
+and the enrollment secret alone, after a `pg_dump` to `/opt/mdmesh/backups/` ([restore](OPERATIONS.md#backups-and-restore)).
 
 - **Base URL:** kept from the last run (`base.url` in `ROOT.xml`). An interactive run offers it as the default, and
-  `-y` uses it. Set `BASE_URL` to change it.
-- **Unattended (`-y`):** never erases unless you set `REPLACE_DATA=yes`. It keeps the current port unless you set
+  `--update` and `-y` use it. Set `BASE_URL` to change it.
+- **Unattended (`--update`, `-y`):** never erases unless you set `REPLACE_DATA=yes`. It keeps the current port unless you set
   `HTTP_PORT`.
 - **Interrupted run:** run the same command again. It picks up where the last run stopped.
+- **Tomcat:** an update brings `/opt/mdmesh-tc` up to the release's Tomcat, downloaded from `archive.apache.org` before
+  the server or its data change; a host that can't reach it stops there. Its `conf/`, `logs/`, `bin/setenv.sh` and any
+  jars you added are kept. A tree without `bin/catalina.sh` (an extraction that never finished) gets the release's `conf/`.
+- **Going back with an older release's installer:** first finish any interrupted update (run it again). Tomcat stays on
+  the newer version, which older releases run on too.
 - **Settings:** SMTP, `LEGACY_DEVICE_API`, `PROXY_ADDRESSES`, `GITHUB_REPO` and `GITHUB_TOKEN` carry over from earlier runs, Erase
   included. Pass one to change it; `GITHUB_TOKEN=` removes the token ([how](OPERATIONS.md#updater-supervisor)). On the
   first upgrade from v0.3.1 or older they are still kept, but that run's agent APK download can't read the old
   settings file in time: pass `GITHUB_TOKEN` and `GITHUB_REPO` once more if that download needs them.
+
+## Changing the hosting mode
+
+Updates, rollbacks and `setup.sh` re-runs keep the mode an install was set up with
+([the three modes](../DEPLOY.md#how-phones-reach-mdmesh)); `--proxy` or `MDMESH_MODE` on a re-run doesn't change it.
+To move an install, edit `.env` in the install directory, when no update or rollback is running. The database,
+devices and secrets stay as they are.
+
+**To behind your own proxy** (Docker, 0.6.0 or later: update to 0.6.0 first; the edge of an older release doesn't
+know the mode):
+
+1. Have `docker-compose.proxy.yml` in the install directory. A clone has it. A quick start set up with 0.6.0 or later
+   has it too. An older one fetches it from the release it runs (`CURRENT_VERSION` in `.env`), checked against that
+   release's signed manifest. The supervisor does the work, with the `minisign` and release key it already has, so the
+   host needs neither `minisign` nor OpenSSL 3; the file lands in the install directory only once it checks out. From
+   the install directory:
+
+   ```bash
+   docker compose exec -T supervisor sh -euc '
+     V=$(sed -n "s/^CURRENT_VERSION=//p" /project/.env); G=$(sed -n "s/^GITHUB_REPO=//p" /project/.env)
+     G=${G:-MDMesh-app/MDMesh}; R=https://github.com/$G/releases/download/v$V; T=$(mktemp -d); trap "rm -rf $T" EXIT; cd "$T"
+     curl -fsSL -o manifest.json "$R/manifest.json"; curl -fsSL -o manifest.json.minisig "$R/manifest.json.minisig"
+     minisign -Vq -m manifest.json -p /app/minisign.pub
+     grep -qF "\"version\": \"$V\"" manifest.json
+     curl -fsSL -o proxy.yml "https://raw.githubusercontent.com/$G/v$V/docker-compose.proxy.yml"
+     grep -qF "\"docker-compose.proxy.yml\": \"$(sha256sum proxy.yml | cut -d" " -f1)\"" manifest.json
+     cat proxy.yml' > docker-compose.proxy.yml.new &&
+     mv docker-compose.proxy.yml.new docker-compose.proxy.yml && echo "docker-compose.proxy.yml verified" ||
+     { rm -f docker-compose.proxy.yml.new; echo "not verified: nothing changed" >&2; }
+   ```
+
+2. In `.env`, set (and leave `TUNNEL_TOKEN` and `ACME_EMAIL` as they are; this mode doesn't read them):
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml
+   COMPOSE_PROFILES=
+   MDMESH_BIND=127.0.0.1:8080
+   TRUSTED_PROXIES="host"
+   MDMESH_ORIGIN_TLS=0
+   ```
+
+   `MDMESH_BIND` and `TRUSTED_PROXIES` as in [DEPLOY, Behind your own proxy](../DEPLOY.md#3-behind-your-own-proxy).
+3. Leaving the tunnel: `docker compose --profile cloudflare rm -sf cloudflared`.
+4. `docker compose up -d`. It recreates the edge (now on `MDMESH_BIND`, no longer on 80/443) and the supervisor
+   (whose updates and rollbacks then use the new `COMPOSE_FILE`). From source, run `./setup.sh` instead; it reads the
+   mode from `.env`.
+5. Point your proxy at `MDMESH_BIND` ([ready configurations](../DEPLOY.md#3-behind-your-own-proxy)).
+
+**From behind your own proxy** back to your own domain: `COMPOSE_FILE=docker-compose.yml:docker-compose.domain.yml`
+and `SITE_ADDRESS=<your hostname>`; to the tunnel: `COMPOSE_FILE=docker-compose.yml`,
+`COMPOSE_PROFILES=cloudflare`, `SITE_ADDRESS=:80` and `TUNNEL_TOKEN`. In both, set `TRUSTED_PROXIES=` (empty: devices
+reach the edge directly, so no peer is believed; `host` means nothing outside the proxy mode, and the edge ignores it,
+saying so in `docker compose logs caddy`). `MDMESH_BIND` and `MDMESH_ORIGIN_TLS` can stay; nothing else reads them.
+Then step 4.
+
+A release before 0.6.0 doesn't know the proxy mode, so while an install runs behind your own proxy the updater (and
+`./setup.sh --update`) refuses an update or a Roll back to one, saying so, and changes nothing. Move the install back
+to its old mode first. The updater refuses one too while `TRUSTED_PROXIES` still says `host`: set `TRUSTED_PROXIES=`.
 
 ## Recovery and rollback
 
@@ -129,6 +207,15 @@ A rollback, after a failed update or from **Roll back**:
 
 **Anything written to the database after the update is lost.**
 
+**Roll back** undoes only the last one-click update, and only once. It changes nothing and says why when:
+
+- that update already rolled back by itself, or **Roll back** already undid it;
+- `./setup.sh` changed the version since;
+- its backup is missing a file, or was taken before 0.6.3.
+
+To restore an older backup, see [Restoring by hand](#restoring-by-hand). If the old server did not start after a
+rollback, restore nothing: start it, as that section's first paragraph says.
+
 If the restore fails, nothing changes: it runs in one transaction, and `.env` still matches the database. `server`
 stays **stopped** on purpose, so the old version can't run on the wrong database. Fix the cause, then press
 **Roll back** again; it reuses the same backup. psql's full output:
@@ -139,10 +226,32 @@ docker compose exec supervisor cat /backups/<stamp>.restore.log
 
 ### Restoring by hand
 
-From the install directory:
+If the last update or **Roll back** said "could not start the old server" or "still unhealthy after the rollback",
+don't restore a backup. Its rollback already restored the database and `.env`, and the rule below would pick the
+backup of the update before, losing everything written since. Start the old server instead with
+`docker compose up -d server caddy`, and see why it stopped with `docker compose logs server`.
+
+Otherwise, from the install directory, list the backups, newest first, and the version that runs now:
 
 ```bash
-STAMP=$(docker compose exec -T supervisor cat /backups/latest)
+docker compose exec -T supervisor sh -c 'cd /backups && for f in $(ls -t *.env); do echo "${f%.env}: $(tr "\n" " " < "$f")"; done'
+grep '^SERVER_VERSION=' .env | tail -n 1
+```
+
+Pick a backup, and set `STAMP` to its name, the part before the colon:
+
+- A backup taken from 0.6.3 on has an `UPDATED_TO` line: the update it undoes. Pick the newest one whose
+  `UPDATED_TO` equals the `SERVER_VERSION` that runs now. An older one with the same `UPDATED_TO` comes from an
+  earlier try of that update: restoring it loses what was written since.
+- A newer backup with another `UPDATED_TO` comes from an update that stopped or rolled back, at the download for
+  example. It was taken after the update you undo: don't restore it.
+- A backup with no `UPDATED_TO` was taken before 0.6.3. Pick the one taken just before the update you undo, by its
+  date.
+
+Then restore it:
+
+```bash
+: "${STAMP:?set STAMP to the backup you picked, for example STAMP=20261204-101500}"
 docker compose exec -T supervisor cat "/backups/$STAMP.env"   # the pre-update versions
 docker compose stop server
 docker compose exec -T supervisor cat "/backups/$STAMP.sql" \
@@ -190,7 +299,309 @@ don't get Clear PIN lockout (the console disables it for a device on an older ag
 older agents). It also works with a 0.4.0 server, which sends none of these and ignores the attempt id: an
 enrollment there works as before, it just can't be resumed.
 
+Agent 0.6.0 speaks protocol 1.12: after a long offline period it sends up to 500 kept events in a check-in and
+sends again the ones the server didn't take, and it reports how many a full buffer dropped. It also works with a 0.5.x
+server, which takes the first 100 of a check-in's events: the agent then sends at most 100 at a time
+([VERSIONING](../proto/VERSIONING.md)).
+
+Downgrading the agent below 0.5.1 and upgrading again can bring back agent state removed meanwhile, such as a kiosk
+exited or credentials cleared while the older agent ran.
+
 ## Version notes
+
+### v0.6.4
+
+Update the server. Devices need no new agent: agent 0.6.4 has no changes from 0.6.3, so rolling it out from
+**Settings → Agent rollout** is optional.
+
+- **A Roll back reads as a Roll back** ([What a rollback does](#what-a-rollback-does)). /recovery shows it right only
+  with the 0.6.4 supervisor, and a one-click update doesn't restart the supervisor. On a quick start, run
+  `docker compose pull && docker compose up -d` after the update ([Quick-start installs](#quick-start-installs)).
+  From source, `./setup.sh --update` starts the 0.6.4 supervisor. Until it runs, /recovery shows a Roll back that
+  worked as a failed update.
+- **After a Roll back to 0.6.3 or earlier**, the console comes back as that release's and reads the Roll back the old
+  way. Until the next update, Settings → Updates shows a failed update. The sidebar's update card and the Overview's
+  Server card show "Update rolled back" with **Open recovery**. /recovery shows the Roll back right once the 0.6.4
+  supervisor runs.
+
+### v0.6.3
+
+- **App permissions outside kiosk.** Outside kiosk, apps MDMesh didn't install now show Android's permission question
+  for any permission they don't have yet. On a device nobody uses, the app then waits on that question while the
+  console shows the device in sync. To have MDMesh grant an app's permissions, MDMesh must install it: its APK must be
+  newer than the version on the device, or remove the app first. An app Google Play updates afterwards may ask again
+  for permissions added by the update. Preinstalled apps can't be given permissions this way: run them in a kiosk
+  ([KIOSK.md](KIOSK.md#app-permissions-outside-kiosk)).
+- **Background location and background body sensors.** MDMesh no longer grants these by itself. An app that needs
+  either (delivery tracking, for example) needs a Grant rule for it in its configuration's app permissions.
+- **Roll back undoes only the last one-click update** ([What a rollback does](#what-a-rollback-does)). The fix comes
+  with the 0.6.3 supervisor, which starts at your next `docker compose up -d`. Check that 0.6.3 works before you run
+  it: until then the 0.6.2 supervisor's Roll back undoes the update as before. 0.6.3's Roll back doesn't use a backup
+  taken before 0.6.3, because such a backup doesn't record which update it undoes. To undo such an update, restore
+  by hand ([Restoring by hand](#restoring-by-hand)).
+
+### v0.6.2
+
+- **Kiosk devices over an unfinished setup wizard.** A device whose kiosk covered a setup wizard that never finished
+  shows the wizard again once its agent is updated. Finish setup on each such device; the kiosk then enters by
+  itself.
+
+### v0.6.1
+
+- **API clients: a device's app settings need their permission.** `GET` and
+  `POST /rest/private/devices/{id}/applicationSettings` now answer `PERMISSION_DENIED` unless the user's role has
+  `edit_device_app_settings` (seeded for Admin and Super-admin). A script that signs in with any other role (User,
+  Observer or a custom role) and uses these routes needs that permission added to the role.
+- **Native installs download Tomcat 9.0.124** from `archive.apache.org` during the update. A host that can't reach it
+  stops before the server or its data change; allow it and run the update again ([Native installs](#native-installs)).
+
+### v0.6.0
+
+- **From source, setup.sh backs up the database before an update** (this one included), to `backups/` in the clone. It
+  needs free space there of at least the database's size, and stops before it changes the install when it can't take
+  the dump; run it again once fixed, or `git checkout -` to go back ([Backups and restore](OPERATIONS.md#backups-and-restore)).
+- **The database update deletes the history of deleted devices.** Before, deleting a device left its commands, state,
+  events and locations behind, and a device added later with the same number showed them. On its first start the
+  server deletes those rows (no screen showed them), then links each history table to its device, so deleting a device
+  deletes its history from then on. Devices that still exist keep everything. To keep the old rows, back up the
+  database first.
+- **The first start reads each history table twice** (once to delete the old rows, once to check the links).
+  Measured on a 6-core test server with 5 million events and 1 million locations (1.3 GB, 9% of it from deleted
+  devices): 2.4 seconds, on top of the usual start. Expect longer on slow disks. The server answers once it is done,
+  and agents retry their check-ins meanwhile.
+- **The database update adds `device_state.reportedImeis`**, filled once from each device's last check-in, so the
+  device search finds the IMEIs agents report, also for a device that hasn't checked in since the update.
+- **Quick start rolls an update back when the new server isn't healthy within 180 seconds.** With a very large
+  history (tens of GB) or very slow storage, this first start could take longer, and the update would be rolled back
+  each time. Take a backup first. To give it longer, add `HEALTH_TIMEOUT=900` (seconds, at least 30) to `.env` in
+  the install directory. The 0.5.x supervisor doesn't read it, so get this release's supervisor first: set
+  `SUPERVISOR_VERSION=latest` in `.env`, then, when no update or rollback is running, run
+  `docker compose pull supervisor && docker compose up -d supervisor`, then apply the update from **Settings →
+  Updates**. That update pins `SUPERVISOR_VERSION` to the release's supervisor by digest again. With automatic
+  updates on (`AUTO_UPDATE=1`), do this as soon as you can: until then the old supervisor may apply the release
+  itself, with its 180-second limit.
+- **The unused two-factor setting is removed.** MDMesh has no second sign-in step, so an organization whose settings
+  had two-factor sign-in on (a database carried over from the upstream project, or edited by hand) couldn't sign in at all.
+  On its first start the server drops the setting. Those accounts then sign in with their password alone (no
+  authenticator code is asked for), and get API tokens again. Two-factor sign-in for each user is planned for a later
+  release. If an organization had it on, have its users change their passwords after the update: the password alone
+  now signs in. API tokens issued before the setting was turned on work again until they expire (24 hours after
+  they were issued, by default); changing a user's password ends that user's tokens at once. **Roll back** restores the old database,
+  setting included, so such an organization can't sign in again until it updates again.
+- **Going back to 0.5.1 without a restore** (`--allow-downgrade`, or a native install's WAR swapped back) works: 0.5.1
+  starts on the new database unchanged. It keeps the links, so in 0.5.1 too, deleting a device deletes its history and
+  renaming one carries it. A check-in or command that races a delete gets a server error in 0.5.1 (this release
+  answers it as for an unknown device). The two-factor setting stays off: 0.5.1 reads it as off once it is gone.
+- **The server first, then its agent.** New devices and rollouts get the agent of the release the server runs, never
+  a newer one. Update the server, then roll out its agent from **Settings → Agent rollout**. After a rollback, a
+  rollout of the newer agent stops: cancel it, or update the server again. A server whose release isn't published
+  (a development build), or has no agent in its manifest, gets the latest release's agent.
+- **Kiosk devices need agent 0.6.0** (security fix,
+  [GHSA-m47r-3wjg-qx79](https://github.com/MDMesh-app/MDMesh/security/advisories/GHSA-m47r-3wjg-qx79)). Once the
+  server is updated, roll it out from **Settings → Agent rollout**. Nothing to configure. A device updated while in
+  kiosk returns to its kiosk by itself within seconds; if a launcher-grid device may not be showing its kiosk after the
+  update, exit kiosk and enter it again from the console.
+- **In kiosk, the device protects its kiosk.** It answers app permission requests itself, and the kiosk apps can't be
+  stopped, cleared or uninstalled, the device reset, or apps from unknown sources installed, from the device until
+  kiosk mode ends ([what changes](KIOSK.md#while-a-device-is-in-kiosk)). Devices already in kiosk get this at the
+  update. On Android 12 or later devices set up without letting the admin grant sensor permissions, the agent leaves
+  requests for camera, microphone, location, physical activity and body sensors to Android, and denies the kiosk's apps
+  the background ones (location and body sensors) they don't already have, unless an app permission rule covers them.
+  This case is untested on hardware.
+- **Factory reset: Allow waits for kiosk to end.** A configuration applied in kiosk reports it as deferred, so such a
+  device shows **In sync (some settings deferred)**. The result shown refreshes with the next configuration change, not
+  when a device enters or leaves kiosk by itself. The console's Wipe still works.
+- **Don't go back to an older agent.** Agent downgrades aren't supported. On a device that has been in kiosk under
+  0.6.0, an older agent (0.5.1 or earlier) leaves the protection in place, through its own kiosk exit and after it: the
+  device keeps granting permissions itself, no app can be force-stopped or cleared from Settings, the kiosk apps can't
+  be uninstalled (`app.uninstall` fails), installs from unknown sources stay blocked, and factory reset stays blocked
+  unless the configuration sets Factory reset to Allow. Updating to 0.6.0 or later again lifts it, at boot or right
+  after the update, once the device is out of kiosk.
+- **Existing installs keep their hosting mode.** Cloudflare Tunnel and own-domain installs, quick start or from
+  source, keep their mode and the `.env` an installer wrote through the update. Answers files and `MDMESH_MODE=1` or
+  `2` mean what they meant before; `3` (or `proxy`) is the new mode. Native is unchanged.
+- **From source, with `COMPOSE_FILE` or `COMPOSE_PROFILES` edited by hand**: `./setup.sh` and `--update` now start the
+  files `COMPOSE_FILE` names (without one, as before). 0.5.x, outside the tunnel, always started `docker-compose.yml` and
+  `docker-compose.domain.yml`, whatever it said. So on your own domain, with a list that leaves
+  `docker-compose.domain.yml` out and publishes neither port itself, the edge would lose ports 80 and 443. Both commands
+  then stop, before any container is touched, and show the line for `.env`: your list with the domain file added, for
+  example
+
+  ```bash
+  COMPOSE_FILE='docker-compose.yml:docker-compose.override.yml:docker-compose.domain.yml'
+  ```
+
+  Set it and run `./setup.sh` (or `./setup.sh --update`) again, before any update or rollback in the console: the
+  supervisor keeps the old list until that run recreates it, and would close the ports. At the stop the clone is
+  already on the new release, and the containers still run the old one. If the edge should give up its ports,
+  `docker compose rm -sf caddy` and run it again (phones can't reach MDMesh until that run ends). With such a
+  list, a run that ends with neither port found published says so in its last lines. With `COMPOSE_PROFILES` listing
+  `cloudflare` and others (`cloudflare,backup`), 0.5.x published 80/443 as well as running the tunnel; now it is a
+  tunnel install, and they close unless the files `COMPOSE_FILE` lists publish them.
+- **New: behind your own proxy** (Docker). For a machine where nginx, Apache, Caddy or Traefik already does HTTPS
+  ([DEPLOY](../DEPLOY.md#3-behind-your-own-proxy)). To move an existing install to it, update to 0.6.0 first, then
+  [change the hosting mode](#changing-the-hosting-mode).
+- **New: your own edge rules** in `site.d/*.caddy` ([DEPLOY](../DEPLOY.md#your-own-edge-rules)). From source, the
+  first `./setup.sh` run after the update makes `site.d` and adds `MDMESH_SITE_DIR` to `.env`. A quick start keeps
+  the compose file it was set up with, so on one from before 0.6.0 add the directory by hand, from the install
+  directory: under `caddy:` → `volumes:` in `docker-compose.yml`, indented like the lines there, add
+  `- ${MDMESH_SITE_DIR:-caddy_site}:/etc/caddy/site.d:ro`, and under the top-level `volumes:` add `caddy_site:`; then
+
+  ```bash
+  mkdir -p site.d && chmod 755 site.d && echo "MDMESH_SITE_DIR=$PWD/site.d" >> .env && docker compose up -d
+  ```
+
+  (`up -d` recreates the edge with the directory mounted; updates read both files, so they keep it.)
+- **API: `applications` of a configuration.** `GET /configurations/{id}` and the lists now answer `null` where they
+  answered an always empty `[]` (`GET /configurations/applications/{id}` has the apps, as before). In a
+  `PUT /configurations` that updates one, `applications` left out or `null` keeps the stored apps; before, leaving it
+  out removed them all and `null` was refused. Send `[]` to remove them.
+- **A rollback below 0.6.0** of an install you moved to the proxy mode is refused by the updater: move it back first
+  ([how](#changing-the-hosting-mode)).
+- **PostgreSQL and cloudflared run exact images.** Both compose files name them by tag and digest:
+  `postgres:14.25-trixie` (the same PostgreSQL 14 and Debian release that `postgres:14` is) and `cloudflared`
+  2026.11.2. From source, `./setup.sh --update` pulls them and restarts the database for a few seconds; the data is
+  not touched. A quick start keeps the compose file it was set up with: one from before 0.6.0 keeps `postgres:14` and
+  `cloudflared:latest`, and one from 0.6.0 on keeps its pinned cloudflared until you change that line. Cloudflare
+  supports cloudflared releases up to a year old, so at least once a year copy the `cloudflared` and `postgres`
+  `image:` lines from the release's `docker-compose.release.yml` (on GitHub, at the release's tag) into
+  `docker-compose.yml`, then run `docker compose up -d`. Native installs use neither image.
+
+### v0.6.0 for forks
+
+For forks that publish their own releases with `.github/workflows/release.yml` (RELEASING.md). Neither of these
+tags or publishes anything, but either may leave untagged images in your GHCR packages:
+
+- **Record your release certificate.** `release/agent-signature-checksum` holds MDMesh's release certificate, and
+  the release stops with an error on a signed APK with another one. Put your own there in a PR to your main branch before you tag:
+  `release/apk-checksum.sh` prints it for an APK signed with your key, and it is `components.apk.signatureChecksum`
+  in your earlier releases' signed manifests.
+- **Arm64 runners.** The images are built for linux/amd64 and linux/arm64, each on its own runner; Arm64 on
+  `ubuntu-24.04-arm`, which GitHub provides free for public repositories only. Without one, the release doesn't fail:
+  its Arm64 `images` jobs wait for a runner that never comes, and GitHub cancels them after 24 hours. A private fork
+  needs a paid Arm runner under that label, or drops Arm64: remove `arm64` from the `images` job's `matrix.arch` and
+  `linux/arm64` from the release job's `PLATFORMS`, in the same commit. Its releases then serve x86_64 only, and its
+  quick start and updater say so on Arm64.
+
+For forks with their own server code: `Settings.twoFactor`, `User.twoFactor`, `UnsecureDAO.isTwoFactorRequired` and
+`AuthFilter.twoFactorNeeded` are gone, so code that used them no longer compiles. There is no replacement until
+two-factor sign-in is built.
+
+`Configuration.getApplications()` is null, not an empty list, on a configuration read from the database or saved
+without the list. `ConfigurationDAO` now drops the permission rules for apps a configuration doesn't install, whoever
+saves it.
+
+### v0.6.0 for forks that change the console
+
+New text in core console files should be a react-intl message; `npm test` fails on most text that isn't
+(`web/src/i18n/literals.test.ts` names the file and lists its strings). That includes text you added before merging
+this release: make it a message ([web/README.md](../web/README.md#translatable-text)), or raise that file's count in
+`web/src/i18n/literals-baseline.json`. If you removed core text, it fails with "fewer literals": run
+`npm run i18n:baseline` in `web/`. Extensions in `web/src/extensions/` are not checked.
+
+`Configuration.applications` is typed `ConfigApp[] | null`: the server answers null where it answered an empty list
+(read the apps with `getConfigurationApps`). Code that checks it only against `undefined` must also handle `null`.
+
+A test that ends with a `stubApi` call still unanswered now fails, and `stubApi`'s answers arrive a moment later: wait
+with `findBy…` or `settled()` (in `web/src/test/console.tsx`), not `act(async () => {})`.
+
+### v0.5.1
+
+- **Account changes take your own password.** Scripts and API clients that create or delete users or customers,
+  change another account's password or email, change a customer's email (`PUT /rest/private/customers`), or call
+  `PUT /rest/private/users/superadmin/password` must now send `oldPassword`: the MD5 (hex) of the caller's own
+  password, as the console does. `DELETE /rest/private/users/other/{id}`
+  and `DELETE /rest/private/customers/{id}` now take a JSON body, `{"oldPassword": "..."}`. A wrong one counts as a
+  failed sign-in for the caller's account, toward the lockout ([Sign-in limits](OPERATIONS.md#sign-in-limits)), so stop
+  at the first `error.password.wrong`. A session signed in as another account can't make these changes at all.
+- **Admins limited to some device groups or configurations** can't give anyone access beyond their own, and can't
+  change, delete or sign in as an account that reaches more than they do.
+- **New accounts start with no access** in the console: choose their device groups and configurations.
+- **Everyone signs in to the console again once** after the update: sessions opened by an older release (which native
+  installs keep across a restart) end at their first request. Scripts and API clients using a JWT are not affected.
+- **A session signed in as another account** ends as soon as the admin who opened it could no longer open it: their
+  account is deleted, demoted or its password changed, or the account they signed in as now reaches more than they do.
+  From such a session, you can't sign in as yet another account. The audit log records the admin for what is done in
+  it (`impersonatedBy`, in the database and the audit API).
+- **Audit records hold no secrets.** A configuration or device change records only the fields that hold none, and
+  names the rest (`"wifiPassword": "<set>"`, `"applicationSettings": "<3 items>"`). Every other record has its
+  passwords, tokens, PINs and signed-URL parameters masked, and a body that isn't valid JSON, or is over 1 MB, is not
+  recorded.
+- **Old audit records are scrubbed in the background** the same way, starting 30 seconds after the server starts: the
+  server answers (and the update's health check passes) while it runs, and after a restart it goes on where it
+  stopped. On a test machine, 1 million records took about 2 minutes of work, so about 4 minutes in the background (it
+  works 3 seconds in every 5). The server logs "Audit records from before this release scrubbed" when it is done.
+  - Each record keeps its method, URI and User-Agent. Its body is stored again as a new record's would be: masked, or,
+    for a configuration or device change, only the fields that hold no secret. A body that isn't JSON, or is over 1 MB,
+    and the body of a request whose record no longer keeps one, is replaced with a note.
+  - Most old records are rewritten, so allow free disk space of about the size of `plugin_audit_log` until autovacuum
+    reclaims the old row versions (`VACUUM plugin_audit_log` does it at once).
+  - With several servers on one database, stop all of them before the update, then start them on 0.5.1: a server
+    still on the old release keeps writing unmasked records.
+  - If you go back to 0.5.0 without restoring its backup (`--allow-downgrade`, or a native install's WAR swapped back),
+    0.5.0 writes unmasked records again, and the scrub, once done, doesn't look at them. With the server stopped
+    (`docker compose stop server`, native: `systemctl stop mdmesh-server`), whether still 0.5.0 or already 0.5.1,
+    run this, then start 0.5.1, so the scrub takes them in:
+
+    ```bash
+    # Docker, in the install directory
+    docker compose exec -T postgres psql -U mdmesh -d mdmesh -c "UPDATE plugin_audit_scrub SET upToId = (SELECT COALESCE(MAX(id), 0) FROM plugin_audit_log) WHERE id = 1;"
+    # Native
+    sudo -u postgres psql -d mdmesh -c "UPDATE plugin_audit_scrub SET upToId = (SELECT COALESCE(MAX(id), 0) FROM plugin_audit_log) WHERE id = 1;"
+    ```
+
+    If you changed `DB_USER` or `DB_NAME`, use your values in place of `mdmesh`.
+- **Copies made before the update still hold those secrets:** the pre-update database dump the update took
+  (`/backups/<time>.sql` in the `backups` volume on Docker, `/opt/mdmesh/backups/` on native installs), older backups,
+  and the server logs (`docker compose logs server`, `journalctl -u mdmesh-server`). Change the provisioning Wi-Fi
+  password and any secrets kept in managed app settings, then delete the old dumps once you no longer need them for a
+  rollback, and prune the old logs. The access logs of Tomcat and of a reverse proxy also record the enrollment QR's
+  key, which is part of its URL (`/rest/public/qr/<key>`) and fetches the QR with the Wi-Fi password in it: prune
+  those too.
+- **With `LEGACY_DEVICE_API=1`, keep legacy launcher devices and MDMesh agent devices in separate
+  configurations.** The launcher's routes no longer serve a configuration that an agent device uses, or that an
+  agent enrollment code can still enroll devices into, nor create launcher devices in it: the launcher gets the error
+  `error.configuration.agent.managed`, and the server log says which configuration. A code enrolls into the
+  configuration it names or, if it names none, into the default configuration for new devices (**Settings**), which
+  then counts too. A configuration named by its QR code key counts the same way, and the server no longer makes its
+  legacy launcher QR code. The routes answer requests for an agent device with the launcher's device-not-found error. To fix
+  a launcher device that gets the error, move it to a configuration no agent device or enrollment code uses. With
+  `LEGACY_DEVICE_API` off (the default), nothing changes.
+- With `LEGACY_DEVICE_API=1`, the launcher's sync now works for a configuration without a kiosk exit PIN. Before, it
+  failed with a server error.
+- **CVE-2026-114938 (OpenJDK).** The Base64 code of JDK 17.0.6 to 17.0.21 is affected on x86_64 CPUs with AVX-512.
+  0.5.1 runs the server with `-XX:-UseBASE64Intrinsics`, which turns that code off. To protect a server before you
+  update:
+  - **Docker (quick start and from source):** add `SERVER_JAVA_OPTS=-XX:-UseBASE64Intrinsics` to `.env` (if the line
+    is already there, add the flag to its value, quoted), then run `docker compose up -d server` to recreate the
+    container. A quick-start install made before v0.3.2 also needs the `JAVA_OPTS` line in its compose file
+    ([OPERATIONS](OPERATIONS.md#temporary-debug-log)).
+  - **Native:** `sudo ./setup.sh --update --native`. It sets the flag, and upgrades a JDK 17 from your distribution's
+    packages when apt has a newer one. Until you can update, add the flag in a drop-in, then restart. If you already
+    set `JAVA_OPTS` there, add the flag to that line, and quote the whole setting when it holds several flags
+    (unquoted, systemd keeps only the first):
+
+    ```bash
+    sudo systemctl edit mdmesh-server
+    # in the editor, under [Service]:
+    #   Environment="JAVA_OPTS=-XX:-UseBASE64Intrinsics"
+    # or, with flags you already had:
+    #   Environment="JAVA_OPTS=-Xmx1g -XX:-UseBASE64Intrinsics"
+    sudo systemctl restart mdmesh-server
+    ```
+
+  On Docker, going back to a release before 0.5.1 (`--allow-downgrade`, or a rollback) drops the flag again, so keep
+  the `.env` line if you might.
+
+  To check a running server, look for `= false` and `{command line}`:
+
+  ```bash
+  # Docker, in the install directory (before v0.2.7 the server ran as root: leave out -u mdmesh)
+  docker compose exec -u mdmesh server jcmd org.apache.catalina.startup.Bootstrap VM.flags -all | grep UseBASE64Intrinsics
+  # Native, as root (or with sudo -u mdmesh in place of runuser -u mdmesh --)
+  runuser -u mdmesh -- "$(systemctl show -p Environment --value mdmesh-server | tr ' ' '\n' | sed -n 's/^JAVA_HOME=//p')/bin/jcmd" \
+    org.apache.catalina.startup.Bootstrap VM.flags -all | grep UseBASE64Intrinsics
+  ```
 
 ### v0.5.0
 
@@ -265,11 +676,9 @@ enrollment there works as before, it just can't be resumed.
 - **Going back to 0.4.0, if an old supervisor applied 0.5.0.** A supervisor from before 0.5.0 can't roll 0.5.0
   back: its restore stops at `cannot drop constraint configurations_pr_key ... because other objects depend on it` (0.5.0 adds a
   table that refers to configurations). Nothing changes: the database stays as it was, and `server` is left stopped.
-  The 0.5.0 supervisor restores into an emptied schema instead. So, on a quick start, run
-  `docker compose pull supervisor && docker compose up -d supervisor`, then **Roll back** from `/recovery`. If a
-  rollback, from **Roll back** or after a failed update, already stopped there, the same command and **Roll back**
-  again finish it with the same backup. To stay on 0.5.0 instead, run `docker compose up -d server`. By hand:
-  [Restoring by hand](#restoring-by-hand).
+  Restore that backup by hand instead, which empties the schema first: [Restoring by hand](#restoring-by-hand). A
+  supervisor from 0.6.3 on doesn't use it for **Roll back**, because it was taken before 0.6.3. To stay on 0.5.0
+  instead, run `docker compose up -d server`.
 - **Going back to 0.4.0: enrollment codes.** The update stores enrollment codes hashed, the existing ones included
   (on PostgreSQL older than 11 it marks them used instead, see above). A one-click rollback, and the restores in
   [Backups and restore](OPERATIONS.md#backups-and-restore), bring back the database from before the update, with its
@@ -424,7 +833,7 @@ Where they went (paths under `web/src/`):
 | `components/UpdateBanner.tsx`, `ReloadPrompt.tsx` | `ui/Sidebar.tsx` (the update card), `pages/settings/UpdatesSection.tsx` (Update and its progress), `ui/ReloadPrompt.tsx` | — |
 | `pages/EnrollPage.tsx`, `components/QrCanvas.tsx` | `pages/EnrollPage.tsx` (rewritten), `ui/QrCode.tsx`, `ui/QrPanel.tsx` | — |
 | `pages/LoginPage.tsx`, `SetPasswordPage.tsx`, `ui/Wordmark.tsx` | `pages/LoginPage.tsx`, `SetPasswordPage.tsx` (rewritten), `pages/authCommon.ts`, `ui/AuthLayout.tsx`, `ui/Sidebar.tsx` (`Wordmark`) | — |
-| `ui/status.ts` | `data/presence.ts` (`isOnline`), `ui/Status.tsx` (status pills); `statusMeta` is gone, and only `ui/DeployModal.tsx` still reads a device's `statusCode` | — |
+| `ui/status.ts` | `data/presence.ts` (`isOnline`), `ui/Status.tsx` (status pills); `statusMeta` is gone, and the console no longer reads a device's `statusCode` (presence is `data/fleetHealth.ts` `presenceOf`) | — |
 | `styles.css` | `tokens.css`, one CSS file per page | the design tokens, `x-<id>-` classes |
 
 **Port a page or tab onto slots:**
@@ -604,7 +1013,7 @@ rollout**, to one device first.
 - **A kiosk app that keeps stopping** leaves the device in kiosk on an "App closed" screen with an **Open again**
   button. Before, kiosk ended.
 - **Apps page:** saving app assignments no longer changes other configurations' settings. With `LEGACY_DEVICE_API=1`,
-  removing a Headwind content app no longer turns kiosk off.
+  removing a legacy launcher content app no longer turns kiosk off.
 
 ### v0.3.4
 
@@ -626,20 +1035,20 @@ kiosk PINs.
 - **Lock volume buttons (kiosk)** (new, off by default; needs agent 0.3.4, and older agents ignore it) blocks volume
   changes in kiosk. Android mutes a locked device, so **Ring** is silent on it.
 - **Lock hardware buttons** blocks only the power menu.
-- **Headwind QR routes:** `/rest/public/qr/*` returns 404 unless `LEGACY_DEVICE_API=1`; the console doesn't use
+- **Legacy launcher QR routes:** `/rest/public/qr/*` returns 404 unless `LEGACY_DEVICE_API=1`; the console doesn't use
   them. The three installer-created configurations get a new QR key on first start. With `LEGACY_DEVICE_API=1`, the
-  Headwind QR codes printed for them before stop working.
+  legacy launcher QR codes printed for them before stop working.
 - **Kiosk PINs:** new installs give each installer-created configuration a random 8-digit exit PIN, shown in the
   configuration editor. Existing PINs are kept. The console flags any still set to the old default `12345678`;
   change it, since anyone who knows the default can leave kiosk.
 - **Observer role:** loses the push and messaging send permissions and device-description editing.
-- **`SECURE_ENROLLMENT=1`** still makes `/files/*` require the Headwind launcher's signature, which also blocks the
+- **`SECURE_ENROLLMENT=1`** still makes `/files/*` require the legacy launcher's signature, which also blocks the
   agent's APK and app downloads. With `LEGACY_DEVICE_API` off, the server now warns about it at startup. Set it to
   `0` unless you need launcher-signed downloads.
 
 ### v0.3.3
 
-- The Headwind launcher's device routes (`/rest/public/sync/*`, notifications, plugin device uploads, usage stats)
+- The legacy launcher's device routes (`/rest/public/sync/*`, notifications, plugin device uploads, usage stats)
   return 404 unless `LEGACY_DEVICE_API=1`.
 - App installs now carry the APK's SHA-256, and current agents refuse an install without one. Hosted APKs are hashed
   automatically. For a Library app with an external URL, add the hash with **Add checksum**, or **SHA-256 checksum**

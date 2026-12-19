@@ -9,6 +9,345 @@ Unreleased.
 
 ## Unreleased
 
+## v0.6.4 — 2026-12-09
+
+Upgrading
+- Update the server. Devices need no new agent: agent 0.6.4 has no changes from 0.6.3, so rolling it out from
+  **Settings → Agent rollout** is optional. This patch doesn't wait for 0.7.0, because a Roll back that worked
+  showed as a failed update.
+- On a quick start, run `docker compose pull && docker compose up -d` after the update. It starts the 0.6.4
+  supervisor, which /recovery's fix needs, and a one-click update doesn't restart the supervisor. From source,
+  `./setup.sh --update` starts it ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v064)).
+
+Fixes
+- A Roll back on /recovery that worked now says so: on /recovery, in Settings → Updates, on the sidebar's update card
+  and on the Overview's Server card. They showed it as a failed update that points to recovery, and Settings →
+  Updates swapped the two versions. A Roll back that fails says the Roll back failed, not an update.
+- After a Roll back to 0.6.3 or earlier, the console comes back as that release's and reads the Roll back the old way.
+  Until the next update, Settings → Updates shows a failed update. The sidebar's update card and the Overview's Server
+  card show "Update rolled back" with **Open recovery**.
+
+## v0.6.3 — 2026-12-07
+
+Upgrading
+- Update the server, then roll out its agent from **Settings → Agent rollout**. The Security fix below needs it, and
+  older agents keep working. This is a security release, so it doesn't wait for 0.7.0.
+- Agent: apps that need background location or background body sensors need a Grant rule for it in their
+  configuration ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v063)).
+- Roll back's fix comes with the 0.6.3 supervisor, which starts at your next `docker compose up -d`. Check that 0.6.3
+  works before you run it. Until then, Roll back undoes the update as in 0.6.2
+  ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v063)).
+
+Security
+- Agent: apps get permissions such as camera, location or contacts only when someone allows them, as Android does by
+  default ([GHSA-8gh6-78f3-xjg9](https://github.com/MDMesh-app/MDMesh/security/advisories/GHSA-8gh6-78f3-xjg9)). Apps
+  MDMesh installs are still granted what they declare, except background location and background body sensors (add
+  a Grant rule for those). Kiosks still answer permission requests themselves. Permissions apps already have stay
+  granted, and people can turn them off in Android settings. Needs this release's agent. New enrollments need the
+  updated server, so they get the new agent.
+
+Fixes
+- Roll back now restores only the backup of the last one-click update, and only while that update is still in place.
+  Before, it could restore an older backup again (a second Roll back, after a failed update, or after ./setup.sh
+  --update) and lose everything written since. The recovery page shows the version it goes back to and when the
+  backup was taken. A Roll back it refuses shows as not started, with the reason, not as a failed update. When a
+  rollback restored the database but the old server did not start or stayed unhealthy, the message says to start it,
+  not to restore a backup. A failed update that changed nothing says so, instead of offering Roll back.
+- A one-click update, Roll back and ./setup.sh no longer run at the same time: the second stops and says so, instead
+  of losing the first one's .env changes. A full disk during an update or Roll back now ends as failed and says what
+  to fix, not as rolled back with the new versions still in .env. Where .env names a setting twice, the updater reads
+  the last one, as Docker Compose does.
+- A `./setup.sh` or native installer re-run whose release check fails (GitHub unreachable, a rate limit, a failed
+  download) no longer switches new enrollment QR codes to the debug agent, which no install serves. It keeps the agent
+  an earlier run verified and says so. setup.sh needs an earlier run that verified one (an install made by the quick
+  start has none yet). The native installer needs minisign and a release from 0.6.0 on, which keeps the agent's signed
+  manifest. It also ignores `VITE_AGENT_*` set in the environment it runs in.
+
+## v0.6.2 — 2026-12-01
+
+Upgrading
+- Update the server, then roll out its agent from **Settings → Agent rollout**: the kiosk fixes and the Agent lines
+  below need it, and older agents keep working. This is a security release for kiosk devices, so it doesn't wait for
+  0.7.0.
+- A device whose kiosk covers a setup wizard that never finished shows the wizard again once its agent is updated:
+  finish setup on it and the kiosk enters by itself
+  ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v062)).
+
+Security
+- Kiosk: the MDMesh app no longer opens inside a kiosk; the kiosk stays in front. A kiosk configuration that lists the
+  MDMesh app leaves it out, and a single-app kiosk set to it says so on the screen. Needs this release's agent (thanks
+  @alessfi for the report).
+- Agent: a failed app download names only its server, so a signed download link's token no longer shows in the
+  console. Needs this release's agent.
+
+Fixes
+- Kiosk: a configuration's kiosk no longer covers a setup wizard that hasn't finished, which brought the wizard back
+  at every boot. The kiosk waits for setup to finish, then starts by itself; if setup never reports finished, after
+  30 to about 45 minutes or at the third restart. **Enter kiosk** and **Return to kiosk** still enter at once. The
+  configuration panel keeps showing the kiosk as deferred, also once it runs, until the next configuration change or
+  agent update; the device's **Kiosk** row shows whether it runs. Needs this release's agent (#295, thanks @alessfi).
+- Enrollment: a new device applies its configuration before it downloads the configuration's apps, so its kiosk no
+  longer waits for the downloads: it shows an app marked not installed until it arrives. A configuration with app
+  permission rules shows that first apply as failed (app not installed), and the device under Needs attention, until
+  the app installs, as it already does when an app is added to a configuration. No new agent needed.
+- Agent: a configuration stopped midway (Android ending the check-in while it applied) is now applied to the end and
+  saved, instead of being left half applied until the server sent it again (up to an hour later).
+- Agent: a device whose stored configuration no longer reads reports it out of date, so the server sends it again,
+  instead of reporting it applied.
+- Agent: an app download that an HTTPS server redirects to plain HTTP fails with "refused redirect from HTTPS to
+  <server>" instead of "HTTP 302".
+- Agent: an app install logs its progress in logcat (how much it downloaded, how long that took, and how it ended),
+  so a slow install can be told from a stuck one. Needs this release's agent (thanks @alessfi).
+- Devices: a device whose check-in fails before the server picks its commands is no longer shown as Online (0.6.0
+  covered a failure while storing its state only). A failure while sending the commands can still show it Online.
+- Console: a device's configuration results name Screenshots, Factory reset and Safe Mode instead of showing their raw
+  keys (`policies.screenshots` …).
+- Native installs, `./setup.sh` and the update service try again a release download that GitHub's file servers refuse
+  (HTTP 618), instead of leaving the install without the agent APK until later. The installers need curl 7.71 or newer
+  for this, and with it retry any failed release download for up to a minute. Quick-start installs get the update
+  service's retry after `docker compose pull && docker compose up -d`, since updates never replace it.
+
+Under the hood
+- Agent: the kiosk's background image decode no longer holds up the next one after it is replaced.
+- Releases: an urgent patch can be tagged from a protected `maint/vX.Y` branch without `main`'s unreleased work
+  ([RELEASING.md](https://github.com/MDMesh-app/MDMesh/blob/main/RELEASING.md#patch-releases)).
+
+## v0.6.1 — 2026-12-01
+
+Upgrading
+- Device app settings: reading or saving a device's own app settings through the API now needs the role permission to
+  edit device app settings, as the role editor says (thanks @jzelez, #221;
+  [UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v061)).
+- Native installs: the update downloads Tomcat from archive.apache.org; a host that can't reach it stops before it
+  changes the install ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v061)).
+
+Security
+- Native installs: an update brings Tomcat to 9.0.124 (from 9.0.89), which fixes CVE-2026-77791 and other Tomcat
+  issues. Docker installs have run 9.0.124 since v0.6.0.
+
+Fixes
+- Audit log: starting an agent rollout (with the agent and its canary devices), promoting it to the rest of the
+  fleet, and cancelling it (Finish in the console) are now recorded, with who did it (#265).
+- Legacy launcher QR codes (`LEGACY_DEVICE_API=1`): a device ID, group, customer name or `useId` with quotes or control
+  characters no longer breaks the code.
+- Library: an uploaded split APK bundle is named after the app label in its base APK, or its package name when it
+  has no label, not the archive's filename, and shows the base APK's version name.
+- The console now shows a device offline after 30 minutes without a check-in instead of 10. The agent checks in
+  about every 10 minutes, later when Android's Doze holds it back, so healthy devices flickered offline (#185). The
+  Deploy dialog, which called a device online for two hours, now uses the same rule and shows wiped devices as
+  Wiped, and no longer lets you pick them. The Enroll page watches for new devices for 60 minutes instead of 30.
+- Native installs and `./setup.sh`: a GitHub server error (HTTP 500, 502, 503 or 504), HTTP 429 or a timeout while
+  looking up or downloading the release no longer leaves the install without the agent APK: the request is tried again
+  for up to a minute, and if GitHub keeps failing the installer says so. A rate limit answered with HTTP 403, or a
+  Retry-After longer than a minute, is not waited out. A stalled download now times out.
+
+Under the hood
+- Dependencies: PostgreSQL JDBC driver 42.7.15, swagger-jersey2-jaxrs 1.6.17 (server); vite 8.4.0, react-intl
+  12.2.2, react-router 8.5.3 (console).
+
+0.7.0 is a longer cycle, with patches in between.
+
+## v0.6.0 — 2026-11-27
+
+Upgrading
+- From-source Docker installs: `./setup.sh --update` now backs up the database to `backups/` in the clone before it
+  changes the install, this update included. It needs free space there of the database's size, and stops if it can't take the
+  backup. Backups stay until you remove them
+  ([OPERATIONS.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/OPERATIONS.md#backups-and-restore)).
+- On its first start the server deletes the commands, state, events and locations of devices deleted before this
+  release. No screen showed them ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)).
+- Quick start: `HEALTH_TIMEOUT` in `.env` sets how many seconds an updated server gets to answer before the update is
+  rolled back (default 180, at least 30). Raise it before an update whose database work may take longer; to have it
+  count for this update, get this release's supervisor first ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)).
+- Existing installs keep their mode. To move one behind your own proxy, see
+  [UPGRADING, Changing the hosting mode](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#changing-the-hosting-mode).
+- From source, with a `COMPOSE_FILE` or `COMPOSE_PROFILES` you edited by hand. `COMPOSE_FILE`: `./setup.sh` and
+  `--update` now start only the files it lists, and no longer add `docker-compose.domain.yml` (ports 80 and 443). If
+  that would close 80 or 443 on the edge, they stop before any container is touched: add `docker-compose.domain.yml` to
+  the list in `.env` and run `./setup.sh` again before any update or rollback in the console. `COMPOSE_PROFILES`:
+  `cloudflare` among several profiles now means the tunnel, which closes 80/443 unless the files `COMPOSE_FILE` lists
+  publish them. The `.env` an installer wrote is not affected
+  ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)).
+- On its first start the server removes the unused two-factor setting. An organization that had it on now signs in
+  with the password alone, in the console and the API: have its users change their passwords. API tokens issued before
+  the setting was turned on work again until they expire (24 hours after they were issued, by default); a password
+  change ends them at once. A rollback puts the setting back with the old database ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)).
+- PostgreSQL and cloudflared now run exact images, pinned by digest: `postgres:14.25-trixie` (still PostgreSQL 14)
+  and cloudflared 2026.11.2. From source, `./setup.sh --update` restarts the database for a few seconds. Quick-start
+  installs keep the images they were set up with: update cloudflared with the step in UPGRADING at least once a year,
+  as Cloudflare supports releases up to a year old ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)).
+- Forks that publish their own releases: record your release certificate's checksum in
+  `release/agent-signature-checksum` before you tag, and have Arm64 runners for the image builds. Forks with their
+  own server code: code that used the two-factor setting no longer compiles
+  ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060-for-forks)).
+- Forks with console extensions: an extension's own test that ends with an API call still unanswered now fails.
+  End it with `await settled()`, new in `@mdmesh/console/testing`
+  ([EXTENDING.md](https://github.com/MDMesh-app/MDMesh/blob/main/web/EXTENDING.md#testing)). `stubApi`'s answers now
+  arrive a moment later: wait with `findBy…` or `settled()`, not `act(async () => {})`. The same goes for tests of
+  your own in core ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060-for-forks-that-change-the-console)).
+
+Heads-up
+- The edge sends HSTS for a request that came in over HTTP only when a trusted peer says `X-Forwarded-Proto: https`
+  (Cloudflare Tunnel, or a proxy in `TRUSTED_PROXIES`). A proxy of your own in front of port 80 without
+  `TRUSTED_PROXIES` no longer gets HSTS added: list it in `TRUSTED_PROXIES`, or use the new proxy mode.
+- The quick start refuses an install directory, or a file in it, that isn't yours (or root's) or that other users may
+  write. For a directory of yours it shows the `chmod` to run; anything else, install into a directory of your own.
+- The updater (Settings → Updates, and Roll back) and `./setup.sh --update` (also with `--allow-downgrade`) refuse
+  a release before 0.6.0 while the install runs behind your own proxy, or while `TRUSTED_PROXIES` still says `host`:
+  move the install back to its earlier hosting mode and set `TRUSTED_PROXIES=` first (either alone is still refused).
+- Your own edge rules load only from files nobody but their owner can change (`site.d`'s owner's or root's,
+  `chmod 644`, not a link); the edge leaves any other out at start, saying why in its log.
+- New devices and rollouts get the agent of the release the server runs, never a newer one: update the server first,
+  then roll out its agent from Settings → Agent rollout.
+
+Security
+- Kiosk mode: while a device is in kiosk mode, agent 0.6.0 answers app permission requests itself and protects the
+  kiosk apps until kiosk mode ends. Affects agents up to 0.5.1 on Android 11 and newer
+  ([GHSA-m47r-3wjg-qx79](https://github.com/MDMesh-app/MDMesh/security/advisories/GHSA-m47r-3wjg-qx79)). Update the
+  agent on every kiosk device once the server is updated (Settings → Agent rollout). A device updated while in kiosk
+  applies the change at once, with no server contact, and returns to its kiosk by itself within seconds; a one-app
+  kiosk starts its app afresh. If a launcher-grid device may not be showing its kiosk after the update, exit kiosk and
+  enter it again from the console ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)).
+- Devices in kiosk mode, those already in it when the agent updates included, change without leaving kiosk:
+  - Apps get the permissions they ask for (camera, microphone, location and the rest) without Android asking the
+    person at the device. App permission rules set to Deny still win. On Android 12 or later devices set up
+    without letting the admin grant sensor permissions, the agent leaves requests for camera, microphone, location,
+    physical activity and body sensors to Android, and denies the kiosk's apps the background ones (location and body
+    sensors) they don't already have, unless an app permission rule covers them. This case is untested on hardware.
+  - The kiosk apps can't be stopped, cleared or uninstalled from the device. `app.uninstall` of an app that is still
+    in the kiosk is refused: take it out of the kiosk first.
+  - Factory reset can't be started from the device's settings, even where the configuration says Allow; Allow
+    takes effect when kiosk ends. A configuration applied in kiosk reports it as deferred, so the device shows "In sync
+    (some settings deferred)". The result shown refreshes with the next configuration change, not when a device enters
+    or leaves kiosk by itself. The console's Wipe still works.
+  - Apps can't be installed from unknown sources on the device. Installs from the console still work.
+  - When a configuration applied on the device couldn't fully set or lift this, the device page shows a "Kiosk
+    protection" line (`kiosk.guard` on an older console).
+- When kiosk mode ends, the device answers permission requests as it did before kiosk, the apps can be managed again,
+  and Factory reset follows the configuration again. On a device that asked before kiosk, the permissions granted in
+  kiosk stay granted and can be revoked in Android settings
+  ([Kiosk mode](https://github.com/MDMesh-app/MDMesh/blob/main/docs/KIOSK.md#while-a-device-is-in-kiosk)).
+
+New
+- Install behind the nginx, Apache, Caddy or Traefik you already run: the quick start's third choice (or `--proxy`),
+  with ready configurations for each. Thanks @lared3294, @detobel36.
+- The quick start asks one plain question, how your phones will reach MDMesh; `--tunnel`, `--domain` and `--proxy` answer it.
+- Your own edge rules: Caddy imports `site.d/*.caddy` from the install directory, and updates never touch it.
+- A quick start that stopped part way (a failed pull, a slow first start) can be finished: run it again with
+  `MDMESH_DIR=<its directory>`, and it carries on with the same `.env`.
+- Arm64: the server, web and supervisor images are built for linux/arm64 too, so the quick start and one-click updates
+  run on hosts such as Oracle Ampere (#205, thanks @sgofferj). Elsewhere, the quick start stops before pulling anything.
+- Updates: a newer release this server can't install is shown as such, with the reason, what to do and any security
+  fixes it leaves missing, instead of being offered as an update that then fails.
+- Console extensions: menu items take `movesFocus` ([EXTENDING.md](https://github.com/MDMesh-app/MDMesh/blob/main/web/EXTENDING.md#listrowaction)).
+
+Fixes
+- With no rebranding set, password-recovery emails and the API's title say MDMesh, and `/rest/public/logo` answers
+  404 instead of pointing to an upstream logo.
+- Devices search finds IMEIs reported by current agents (either SIM slot, part of the number), and keeps the best
+  matches when more devices match than one request returns.
+- Enrollment keeps its agent through a restart with GitHub down: the updater keeps each release's signed manifest and
+  agent. When it has none to give, the Enroll page says so instead of showing a QR code that can't work.
+- Agent rollout: a rollout started before a server update still downloads its agent; a device already on a newer agent
+  counts as updated; versions compare as numbers (0.10.0 is newer than 0.9.0); an agent newer than the server stops.
+- Deleting a device or a customer deletes the device's commands, state, events and locations too. Before, a device
+  added later with the same number showed them as its own.
+- The API refuses to change the number of a device enrolled with the agent (`error.device.number.agent`), which would
+  stop its check-ins.
+- API: saving a configuration as `GET` answers it, or without `applications`, keeps its apps and main app instead of
+  removing them ([UPGRADING.md](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v060)). A duplicate keeps "Enroll over mobile data".
+- Bulk delete and bulk configuration or group changes apply to every selected device or to none, instead of failing
+  part way while answering OK. Taking devices out of a group the user may not use is refused.
+- Console: a clearer location path, with arrows and a key; Activity names the command and its result ("Lock: done");
+  each action shows in one place; after a delete, focus moves to the next card or row.
+- The quick start, or `./setup.sh` in a new clone, stops instead of taking over an install elsewhere on the machine,
+  or starting over the data volumes of one whose containers are gone.
+- The edge (Caddy) must stay up: the quick start and `./setup.sh` fail when it doesn't, and an update that breaks it
+  rolls back. `caddy reload` keeps the trusted peers and, behind your own proxy, the HTTPS origin.
+- Events: a device that was offline no longer loses all but 100 of the events it kept (the server update alone fixes
+  it). A full agent buffer says how many events it dropped.
+- Agent: check-ins wait 30 seconds for a busy server instead of 10. On Android 7 and 8, an HTTPS app download no
+  longer follows a redirect to HTTP.
+- Native: an update names the release the host runs, answering "no" keeps the previous log, and a clone ahead of the
+  install says how to finish the update.
+- Organizations with the upstream two-factor setting on can sign in again (Upgrading, above). The API no longer
+  returns `twoFactor`, and ignores it in requests.
+- Agent: a device that lost its stored configuration says so and is sent it again, instead of showing in sync for good.
+- Check-ins and enrollment ignore a reported value the server can't store instead of failing, and a device whose
+  state the database refuses still gets its commands.
+
+Under the hood
+- Licences: the server, console and agent carry LICENSE, NOTICE (with the written offer for GPL source) and their
+  third-party licences; CI refuses a licence outside the allowed list and checks that changed upstream files say so
+  ([policy](https://github.com/MDMesh-app/MDMesh/blob/main/docs/licenses/policy.md)).
+- Console: groundwork for translations; no other language ships yet ([web/README.md](https://github.com/MDMesh-app/MDMesh/blob/main/web/README.md#translatable-text)).
+- Agent protocol 1.12 (additive) ([VERSIONING](https://github.com/MDMesh-app/MDMesh/blob/main/proto/VERSIONING.md)).
+
+## v0.5.1 — 2026-11-20
+
+Upgrading
+- Update every server: this is a security release, so it can't wait for 0.6.0. The updater (supervisor) is
+  unchanged. Quick-start installs: apply the update from Settings → Updates. From source: `./setup.sh --update`.
+  Native installs: `sudo ./setup.sh --update --native`. The agent fixes below need agent 0.5.1, which devices get
+  from the server as usual.
+- Account changes take your own password: scripts and API clients that create or delete users or customers, or change
+  another account's password or email, must now send `oldPassword`. Everyone signs in to the console again once, and
+  new accounts start with no access. Old audit records are masked in the background after the update: allow free disk
+  space of about the size of `plugin_audit_log`, and with several servers on one database, stop them all first
+  ([UPGRADING, v0.5.1](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v051)).
+- Quick start: `MDMESH_VERSION` now takes 0.5.0 or later; for 0.4.0 it stops and names that release's own
+  `quickstart.sh`, as it already did for earlier releases.
+
+Heads-up
+- With `LEGACY_DEVICE_API=1`, Headwind launcher devices need a configuration that no MDMesh agent device uses and no
+  agent enrollment code enrolls into: the launcher's routes no longer serve such a configuration or create devices in
+  it, and answer requests for an agent device with the launcher's device-not-found error
+  ([UPGRADING, v0.5.1](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v051)).
+
+Security
+- Account access: admins limited to some device groups or configurations can't give or reach access beyond their own,
+  and account changes take the current password. Secrets are masked in audit records, old ones included, and sign-in
+  requests have size limits.
+- Legacy device API (`LEGACY_DEVICE_API=1`): its routes no longer serve an agent device's configuration, and check
+  their requests more strictly. Changing a device's groups stays within the user's own customer.
+- CVE-2026-114938 (OpenJDK Base64, x86_64 with AVX-512): the server runs with `-XX:-UseBASE64Intrinsics` on Docker
+  and native installs. The Docker image moves to Temurin 17.0.21.1, and the native installer's own JDK to 17.0.21.1;
+  `--update` upgrades a distribution JDK 17 when a fixed one is available. To protect a server before you update:
+  [UPGRADING, v0.5.1](https://github.com/MDMesh-app/MDMesh/blob/main/docs/UPGRADING.md#v051).
+- Thanks to @lared3294 for the report.
+
+Fixes
+- Commands: the server refuses a command, Install configuration apps and Retry apply for a device marked Wiped
+  (`error.agent.command.wiped`), and a bulk command skips it. Only the console's greyed-out buttons stopped them before.
+- Bulk commands refuse `app.uninstall` and `app.setHidden` as they refuse wipe and passcode reset: one device at a time,
+  from its page.
+- Agent: app installs and agent updates no longer fail with `apk fetch failed: timeout` on slow Wi-Fi. A download now
+  waits up to a minute for data, not 10 seconds, and has no limit on its total time (#174).
+- Native: `sudo ./setup.sh --update --native` over an install asks nothing: it keeps the data, base URL and port, and
+  says `native update, <from> → <to>`. The update from 0.5.0 still asks once (add `-y` to skip).
+- `./setup.sh --update` no longer refuses a clone on a release branch (`release/vX.Y.Z`) as "ahead" of that release
+  once it is squash-merged: a clone on an older release moves on; only one newer than the release needs `--allow-downgrade`.
+- Agent: a settings file damaged by the device's storage (after a power loss) no longer makes every kiosk and
+  configuration command fail with "Unable to parse preferences proto." or crash the kiosk screen. The agent keeps a
+  copy of each file and restores it, or the configured kiosk, and the device page shows a `storageRecovered` event
+  (#220).
+- Agent: Factory reset from the console lifts the configuration's Factory reset: Block for the wipe, and puts it back
+  if the wipe can't start or the device hasn't reset within 10 minutes. Some vendor recoveries honour the block and
+  stopped mid-wipe (HyperOS, #222). Until the device resets, for at most 10 minutes, commands other than configuration
+  changes and another wipe are reported expired, not run.
+- Agent: Lock on a device with no screen lock set still turns the screen off, and its result now says the device isn't
+  protected.
+- Agent: after a boot or an agent update, the agent re-applies the newest configuration the server sent, not the last
+  one it applied in full. Before, a configuration with one failed setting could have its other settings undone by a
+  reboot. Until such a configuration applies in full, the device reports it as not in sync, so the server re-sends it.
+- Console: a configuration the device reports out of date now shows as "Out of date on the device", with the cause
+  when the device reported one (storage recovered, a factory reset that didn't start, a failed re-apply). It showed
+  "Reset by device (Wi-Fi turned back on)", which named only one of the causes.
+- With `LEGACY_DEVICE_API=1`, the launcher's sync works for a configuration without a kiosk exit PIN.
+
+Under the hood
+- Dependencies: Jackson 2.23.0 (server); vite 8.3.8, @vitejs/plugin-react 6.3.0 (console).
+
 ## v0.5.0 — 2026-11-17
 
 Upgrading

@@ -14,6 +14,8 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Looper
+import com.mdmesh.agent.service.BootReceiver
+import dagger.hilt.android.EntryPointAccessors
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -23,7 +25,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mdmesh.agent.KioskLauncherActivity
 import com.mdmesh.agent.R
 import com.mdmesh.agent.admin.AdminReceiver
-import com.mdmesh.core.store.DataStoreKioskStateStore
+import com.mdmesh.core.store.AgentDataStores
 import com.mdmesh.core.telemetry.EventLog
 import com.mdmesh.kiosk.CrashLoopGuard
 import com.mdmesh.kiosk.ExitPinGate
@@ -44,7 +46,7 @@ import org.robolectric.shadows.ShadowDialog
  * start/stopLockTask); it does not enforce lock task, so escapes through the system UI are analysed separately.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w800dp-h1280dp-port-notnight-mdpi")
+@Config(sdk = [34], qualifiers = "w800dp-h1280dp-port-notnight-mdpi", shadows = [AdminRestrictionsShadow::class])
 abstract class KioskHarness {
 
     protected val app: Application get() = ApplicationProvider.getApplicationContext()
@@ -103,17 +105,33 @@ abstract class KioskHarness {
         )
     }
 
-    /** Drains the main looper and the DataStore/IO threads (real threads) until quiet. */
-    protected fun settle() {
+    /**
+     * Drains the main looper and the DataStore/IO threads (real threads) until quiet: at least the old fixed wait,
+     * then until no kiosk operation runs (they do their device and disk work on real IO threads, slower on a loaded
+     * runner), no background image is on its way (decodes run off Main, one at a time in the process) and the main
+     * looper has nothing left, three checks in a row. Fails loudly past [timeoutMs].
+     */
+    protected fun settle(timeoutMs: Long = SETTLE_TIMEOUT_MS) {
+        val looper = shadowOf(Looper.getMainLooper())
         repeat(12) {
-            shadowOf(Looper.getMainLooper()).idle()
+            looper.idle()
             Thread.sleep(25)
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        val applier = EntryPointAccessors.fromApplication(app, BootReceiver.Kiosk::class.java).kioskApplier()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var quiet = 0
+        while (quiet < 3) {
+            check(System.currentTimeMillis() < deadline) { "the kiosk didn't settle within $timeoutMs ms" }
+            looper.idle()
+            Thread.sleep(25)
+            val backdropBusy = ctl?.get()?.backdropBusy == true
+            quiet = if (applier.busy || backdropBusy || !looper.isIdle) 0 else quiet + 1
+        }
+        looper.idle()
     }
 
     protected fun saveKiosk(k: KioskApplyPayload?) {
-        runBlocking { DataStoreKioskStateStore(app).save(k) }
+        runBlocking { kioskStore().save(k) }
     }
 
     protected fun launch(k: KioskApplyPayload?, saved: Bundle? = null): KioskLauncherActivity {
@@ -235,7 +253,10 @@ abstract class KioskHarness {
 
     protected fun lockTaskState(): Int = app.getSystemService(ActivityManager::class.java).lockTaskModeState
 
-    protected fun storedKiosk(): KioskApplyPayload? = runBlocking { DataStoreKioskStateStore(app).load() }
+    protected fun storedKiosk(): KioskApplyPayload? = runBlocking { kioskStore().load() }
+
+    /** The kiosk store the app reads, over the app's own DataStore. */
+    protected fun kioskStore() = AgentDataStores.stores(app).kioskStateStore()
 
     /** Every activity start recorded since the last call (the pinned app, grid apps, the OEM home...). */
     protected fun drainStarts(): List<Intent> {
@@ -247,12 +268,7 @@ abstract class KioskHarness {
     protected fun pinnedStarts(): Int =
         drainStarts().count { it.`package` == pinned || it.component?.packageName == pinned }
 
-    protected fun events(type: String): Int {
-        val log = EventLog(app)
-        val all = log.drain()
-        log.restore(all)
-        return all.count { it.type == type }
-    }
+    protected fun events(type: String): Int = EventLog(app).buffered().count { it.type == type }
 
     protected fun pinFailures(): Int =
         app.getSharedPreferences(ExitPinGate.PREFERENCE_NAME, 0).getInt("failures", 0)
@@ -267,3 +283,6 @@ abstract class KioskHarness {
     /** Close the pinned app [times] times in a row (each return to HOME counts towards the crash guard). */
     protected fun bounce(times: Int) = repeat(times) { coverAndReturn() }
 }
+
+/** How long [KioskHarness.settle] waits for the kiosk to go quiet before it fails the test. */
+private const val SETTLE_TIMEOUT_MS = 10_000L

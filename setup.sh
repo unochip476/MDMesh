@@ -11,14 +11,17 @@
 #                              # `docker compose down -v` first if you really want a clean slate.
 #        ./setup.sh --native   # hand off to the native (non-Docker) installer
 #        ./setup.sh --allow-downgrade  # registry IMAGE_OWNER only: build and run a checkout older than the running
-#                              # release, or one with no readable release tag (both refused by default)
+#                              # release, or one with no readable release tag (both refused by default); with
+#                              # --update (also --native), go to the newest release from a newer clone
 #        ./setup.sh --update   # move this clone to the newest signed release (fetches the tags, verifies the
 #                              # release's signed manifest, checks out its tag), then run as usual; with
 #                              # --native, the native installer. Combine with the other options.
+#        ./setup.sh --tunnel | --domain | --proxy   # a new .env's hosting mode, without the question (as MDMESH_MODE)
 #
 # A fresh setup's questions can be answered in advance with environment variables (MDMESH_MODE, MDMESH_HOST,
-# MDMESH_TUNNEL_TOKEN or MDMESH_ACME_EMAIL) or an answers file (MDMESH_ANSWERS); MDMESH_NONINTERACTIVE=1 never asks,
-# MDMESH_DRY_RUN=1 only checks the answers and prints the plan. See install/options.json and DEPLOY.md.
+# MDMESH_TUNNEL_TOKEN, MDMESH_ACME_EMAIL, MDMESH_BIND or MDMESH_TRUSTED_PROXIES) or an answers file (MDMESH_ANSWERS);
+# MDMESH_NONINTERACTIVE=1 never asks, MDMESH_DRY_RUN=1 only checks the answers and prints the plan. See
+# install/options.json and DEPLOY.md.
 set -euo pipefail
 # An exported CDPATH makes cd (here and in every child, e.g. `bash -c 'cd web && …'`) resolve a relative path against
 # CDPATH's directories, not the current one — silently building or reading from a same-named directory elsewhere. Unset
@@ -43,6 +46,21 @@ err()  { printf '\033[1;31m%s\033[0m\n' "$*" >&2; }
 . ./install/lib/release.sh
 # shellcheck source=install/lib/answers.sh
 . ./install/lib/answers.sh
+# The hosting modes, in one table (install/lib/modes.sh).
+# shellcheck source=install/lib/modes.sh
+. ./install/lib/modes.sh
+# On your own domain, a re-run stops rather than close the edge's ports 80/443 (install/lib/ports.sh).
+# shellcheck source=install/lib/ports.sh
+. ./install/lib/ports.sh
+# The versions an install's hosting mode allows: the updater's own rule (supervisor/mode-guard.sh), for --update.
+# shellcheck source=supervisor/mode-guard.sh
+. ./supervisor/mode-guard.sh
+# What the updaters share: update_lock (one of the one-click update, Roll back and setup.sh at a time) and set_env.
+# shellcheck source=supervisor/updater.sh
+. ./supervisor/updater.sh
+# One stack per Docker project name: never another directory's (install/lib/stack.sh).
+# shellcheck source=install/lib/stack.sh
+. ./install/lib/stack.sh
 # mdm_load_env: reads .env as sourcing it would, without running it (install/lib/dotenv.sh).
 # shellcheck source=install/lib/dotenv.sh
 . ./install/lib/dotenv.sh
@@ -50,24 +68,28 @@ err()  { printf '\033[1;31m%s\033[0m\n' "$*" >&2; }
 # shellcheck source=install/lib/apt.sh
 . ./install/lib/apt.sh
 rand() { mdm_rand; }
-# Update KEY in .env in place (or append it) — persists values discovered after .env was written
-# (GITHUB_REPO autodetection, the release QR build args) so compose substitution + the supervisor
-# container keep seeing them on later runs.
-# The value is escaped for the sed replacement (\ # &), so any value is written as given.
-setenv() {
-  local v=${2//\\/\\\\}; v=${v//#/\\#}; v=${v//&/\\&}
-  if grep -q "^$1=" .env 2>/dev/null; then sed -i "s#^$1=.*#$1=$v#" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
-}
+# psql in the stack's postgres container, as the mdmesh role (install/lib/db.sh mdm_psql runs it).
+# shellcheck disable=SC2034  # PSQL is consumed by install/lib/db.sh
+PSQL=(docker compose exec -T postgres psql -U mdmesh -d mdmesh)
+# setenv KEY VALUE [KEY VALUE...]: update each KEY in .env in place (or append it), all in one write — persists values
+# discovered after .env was written (GITHUB_REPO autodetection, the release QR build args) so compose substitution + the
+# supervisor container keep seeing them on later runs. The updaters' own writer (supervisor/updater.sh).
+setenv() { ENV_FILE=.env set_env "$@"; }
 
 RESET=0; ALLOW_DOWNGRADE=0; UPDATE=0
-NATIVE=0; NATIVE_ARGS=(); PASS_ARGS=()
+NATIVE=0; NATIVE_ARGS=(); PASS_ARGS=(); MODE_FLAG=''
 for a in "$@"; do
   [ "$a" = --update ] || PASS_ARGS+=("$a")
   case "$a" in
     --update) UPDATE=1 ;;
     --native) NATIVE=1 ;;
     --reset)  RESET=1 ;;
-    --allow-downgrade) ALLOW_DOWNGRADE=1 ;;   # Docker path only: the native installer has no apply to protect
+    # --update's check (both modes; the release's setup.sh gets it too) and the Docker build's. Never passed to the
+    # native installer, which has no apply to protect.
+    --allow-downgrade) ALLOW_DOWNGRADE=1 ;;
+    --tunnel|--domain|--proxy)   # Docker path only: a new .env's hosting mode
+      [ -z "$MODE_FLAG" ] || [ "$MODE_FLAG" = "${a#--}" ] || { err "--${MODE_FLAG} and $a name different hosting modes: give one."; exit 2; }
+      MODE_FLAG=${a#--} ;;
     *)        NATIVE_ARGS+=("$a") ;;   # forwarded to the native installer (-y, -v)
   esac
 done
@@ -75,6 +97,10 @@ done
 # --update or --native hand over, so MDMESH_DRY_RUN from it counts for them too, and the tunnel token is out of the
 # environment before any other program runs.
 mdm_answers_load
+if [ -n "$MODE_FLAG" ] && [ "$NATIVE" = 1 ]; then
+  err "--$MODE_FLAG is a hosting mode of the Docker install; the native one runs behind your own proxy as it is (DEPLOY.md, Native)."; exit 2
+fi
+mdm_mode_from_flag "$MODE_FLAG"
 
 # --update: move this clone to the newest signed release, then run the release's own setup.sh with the other options.
 # The release tags (vX.Y.Z; pre-releases are skipped) are listed with git ls-remote, newest first. A release is trusted
@@ -239,6 +265,7 @@ update_to_release() {
   if [ "$dry" = 1 ]; then
     if [ "$cur" = "$tgt" ]; then say "Dry run (MDMESH_DRY_RUN=1): this clone is already on ${tag}, which verifies. A run would run its ./setup.sh ${PASS_ARGS[*]}"
     else
+      update_mode_check "$tag"
       [ "$have" = 0 ] || update_downgrade_check "$cur" "$tgt" "$tag"
       say "Dry run (MDMESH_DRY_RUN=1): ${tag} verifies. A run would fetch it, check it out and run its ./setup.sh ${PASS_ARGS[*]}"
       [ "$have" = 1 ] || echo "(Whether that goes back from this checkout is checked once the tag is fetched.)"
@@ -246,6 +273,7 @@ update_to_release() {
     exit 0
   fi
   if [ "$cur" = "$tgt" ]; then say "This clone is already on ${tag}, the newest signed release."; return 0; fi
+  update_mode_check "$tag"   # before anything is fetched: it needs only the tag and .env
   git fetch -q --no-tags origin "refs/tags/${tag}:refs/tags/${tag}" \
     || _upd_stop "Could not fetch ${tag} from origin (above). If this clone has a different ${tag}, remove it (git tag -d ${tag}) and re-run."
   [ "$(git rev-parse --verify -q "${tag}^{commit}")" = "$tgt" ] || _upd_stop "${tag} in this clone is not the commit origin and the signed manifest name."
@@ -253,10 +281,25 @@ update_to_release() {
   git -c advice.detachedHead=false checkout -q --detach "$tgt" || _upd_stop "git checkout ${tag} failed (above)."
   say "Checked out ${tag} (signed release, verified)."
 }
-# update_downgrade_check CUR TGT TAG: stop when CUR has commits TAG doesn't (main ahead of the release, or a newer local
-# tag) and this clone runs an install: checking out TAG would run older code over it. --allow-downgrade allows it.
+# update_mode_check TAG: the updater's rule (supervisor/mode-guard.sh, mode_problem) for TAG, --allow-downgrade or not:
+# behind your own proxy, or with TRUSTED_PROXIES still saying host, never a release before 0.6.0, whose setup.sh and
+# edge don't know them.
+update_mode_check() {
+  local why
+  [ -r .env ] || return 0
+  why=$(ENV_FILE=./.env mode_problem "${1#v}")
+  [ -z "$why" ] || _upd_stop "${why} (--allow-downgrade doesn't change this.)"
+}
+# update_downgrade_check CUR TGT TAG: stop when CUR has commits TAG doesn't and is not on an older release (main ahead
+# of the release, a commit on top of it, a newer local tag), and this clone runs an install: checking out TAG would run
+# older code over it. CUR's release is the nearest release tag (mdm_repo_version); one older than TAG is an upgrade even
+# when TAG doesn't hold CUR's commits: a release branch squash-merged into TAG holds them under other hashes. A clone
+# with no readable release counts as newer. --allow-downgrade allows it.
 update_downgrade_check() {
+  local v
   git merge-base --is-ancestor "$1" "$2" && return 0
+  v=$(mdm_repo_version .)
+  if [ -n "$v" ] && mdm_version_gt "${3#v}" "$v"; then return 0; fi
   [ "$ALLOW_DOWNGRADE" != 1 ] || return 0
   _upd_has_install || return 0
   _upd_stop "This clone is at $(git describe --tags --always 2>/dev/null || echo "$1"), which has commits the newest release $3 doesn't (for example main, ahead of the release). Checking out $3 would run older code over this install. Wait for the next release and run --update then, or re-run with --allow-downgrade to go to $3 now."
@@ -268,17 +311,30 @@ if [ "$NATIVE" != 1 ] && [ "${#NATIVE_ARGS[@]}" -gt 0 ]; then
   sed -n '/^# Usage:/,/^set -euo pipefail/p' "$(basename "$0")" | sed '$d; s/^# \{0,1\}//' >&2
   exit 2
 fi
+# One updater at a time in this install (supervisor/updater.sh): a one-click update or Roll back running alongside
+# would lose .env changes, or run on the compose files --update checks out. Every run but a dry one; the release's
+# setup.sh that --update execs keeps the lock (fd 9).
+if [ "${MDMESH_DRY_RUN:-0}" != 1 ]; then
+  command -v flock >/dev/null || { err "setup.sh needs flock (util-linux): install it, then re-run. Nothing was changed."; exit 1; }
+  update_lock . || exit
+fi
 if [ "$UPDATE" = 1 ]; then
   update_to_release
   # The release's own setup.sh, read afresh from the checked-out tag. The tunnel token, kept out of the environment of
   # everything --update ran, goes to it alone (it takes it out again at once).
   if [ -n "${MDMESH_TUNNEL_TOKEN+x}" ]; then export MDMESH_TUNNEL_TOKEN; fi
+  # Over an install it is told this is an update: the native installer then asks nothing and keeps the base URL, the
+  # port and the data (install-native.sh, MDMESH_UPDATING). Which release it updates from is the install's own record,
+  # which the installer reads: this clone's tag says nothing about it (the clone may have moved before this run).
+  if _upd_has_install; then export MDMESH_UPDATING=1
+  else unset MDMESH_UPDATING; fi
   exec ./setup.sh "${PASS_ARGS[@]}"
 fi
 
 # Hand off to the native (non-Docker) installer, passing the remaining flags through so
 # `./setup.sh --native -y` really is unattended.
-# The native installer has no tunnel: the token is not passed on.
+# The native installer has no tunnel: the token is not passed on. It keeps the lock (fd 9) while it runs, and starts
+# Tomcat without it.
 if [ "$NATIVE" = 1 ]; then unset MDMESH_TUNNEL_TOKEN; exec ./install/install-native.sh "${NATIVE_ARGS[@]}"; fi
 
 # Answers given in advance (install/lib/answers.sh, install/options.json), all checked here, before anything else.
@@ -287,15 +343,16 @@ mdm_answer mode MODE mode MDMESH_MODE
 mdm_answer host HOST hostname MDMESH_HOST
 mdm_answer tunnel-token TUNNEL_TOKEN tunnel-token MDMESH_TUNNEL_TOKEN
 mdm_answer acme-email ACME_EMAIL email MDMESH_ACME_EMAIL
-if mdm_given mode; then
-  if [ "$MODE" = 1 ]; then mdm_unused acme-email "in tunnel mode"; else mdm_unused tunnel-token "in domain mode"; fi
-fi
+mdm_answer bind PROXY_BIND bind MDMESH_BIND
+mdm_answer trusted-proxies PROXY_TRUSTED proxies MDMESH_TRUSTED_PROXIES
 REUSE_ENV=0
 if [ -f .env ] && [ "$RESET" != 1 ]; then REUSE_ENV=1; fi
 if [ "$REUSE_ENV" = 1 ] && mdm_any_answered; then
   warn "The MDMESH_* answers are not used: an .env exists here, and a re-run reuses it (--reset starts over)."
 fi
 if [ "$REUSE_ENV" = 0 ]; then
+  # The rules that span the answers, only for a new .env: a re-run doesn't use them.
+  mdm_mode_check_answers
   mdm_need mode; mdm_need host
   if mdm_given mode && [ "$MODE" = 1 ]; then mdm_need tunnel-token; fi
 fi
@@ -308,9 +365,7 @@ if [ "${MDMESH_DRY_RUN:-0}" = 1 ]; then
   fi
   mdm_plan_line mode ''
   mdm_plan_line host ''
-  if ! mdm_given mode; then mdm_plan_line tunnel-token ''; mdm_plan_line acme-email ''
-  elif [ "$MODE" = 1 ]; then mdm_plan_line tunnel-token ''; mdm_plan_row acme-email - unused
-  else mdm_plan_row tunnel-token - unused; mdm_plan_line acme-email ''; fi
+  mdm_mode_plan
   echo "Then: write a new .env here$(if mdm_given host; then echo " with the base URL https://${HOST}"; fi), build the images from this checkout and start them with Docker."
   exit 0
 fi
@@ -325,6 +380,11 @@ if ! docker compose version >/dev/null 2>&1; then
     err "or run ./setup.sh --native."
   fi
   exit 1
+fi
+# compose would read the files COMPOSE_ENV_FILES names instead of this install's .env.
+if [ -n "${COMPOSE_ENV_FILES+x}" ]; then
+  warn "Ignoring COMPOSE_ENV_FILES (${COMPOSE_ENV_FILES}): this install's compose reads its own .env."
+  unset COMPOSE_ENV_FILES
 fi
 command -v openssl >/dev/null || { err "openssl is required."; exit 1; }
 
@@ -359,6 +419,48 @@ version_preflight() {  # version_preflight <running>
   fi
 }
 
+# _bk_stop REASON: stop the update before the install changes, saying why, what state that leaves, and the ways on.
+_bk_stop() {
+  err "$1"
+  err "The install was not changed: it still runs ${_running:-as it did}. This clone is on ${REPO_VERSION:-this checkout}: once that"
+  err "is fixed, run ./setup.sh again to update, or go back to the code the install runs (git checkout -)."
+  exit 1
+}
+# A re-run that changes the version (--update, whichever release's script handed over, or a checkout by hand) migrates
+# the database on the server's first start, so it is dumped first, before anything here changes: with OPERATIONS.md's
+# command ("Backups and restore", whose restore is the way back), into backups/ (mode 700, the dump 600), kept
+# until removed by hand: a count limit could drop the one pre-update dump after a few retries. Written to a temporary file, renamed once complete. No database volume yet: nothing to keep. A stopped postgres
+# is started for it. When the dump can't be taken, the run stops, saying why.
+backup_before_update() {  # backup_before_update <running version>
+  local vol size free file tmp='' from=${1:-unknown}
+  vol=$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-mdmesh}" \
+    --filter label=com.docker.compose.volume=pgdata) || _bk_stop "Could not list Docker's volumes (above)."
+  [ -n "$vol" ] || { warn "No database volume for project ${COMPOSE_PROJECT_NAME:-mdmesh} was found, so none was backed up."; return 0; }
+  say "Backing up the database before moving to ${REPO_VERSION} (a large one takes a while)…"
+  if [ -z "$(docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} ps -q --status running postgres)" ]; then
+    docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} up -d --no-recreate --wait postgres \
+      || _bk_stop "postgres isn't running, and it could not be started for the backup (above)."
+  fi
+  if ! { mkdir -p -m 700 backups && rm -f -- backups/.pre-update.* \
+         && size=$(mdm_psql -c 'SELECT pg_database_size(current_database())') \
+         && free=$(df -B1 --output=avail backups | tail -n 1 | tr -d ' '); }; then
+    _bk_stop "Could not read the database's size, or the free space in backups/ (above)."
+  fi
+  if [ "$free" -le "$size" ]; then
+    _bk_stop "backups/ has $((free >> 20)) MiB free, and the database takes $((size >> 20)) MiB: free some space, or make backups a link to a directory on a larger disk."
+  fi
+  file="backups/pre-update-$(date -u +%Y%m%dT%H%M%SZ)-from-${from//[!0-9A-Za-z.+-]/_}.dump"
+  if ! tmp=$(mktemp backups/.pre-update.XXXXXX) || ! docker compose exec -T postgres pg_dump -U "${DB_USER:-mdmesh}" -Fc "${DB_NAME:-mdmesh}" > "$tmp" \
+     || [ ! -s "$tmp" ] || ! sync -- "$tmp" || ! mv -fT -- "$tmp" "$file"; then
+    [ -z "$tmp" ] || rm -f -- "$tmp"
+    _bk_stop "The database backup failed (above), and this run does not update without one."
+  fi
+  say "Backed up to $file. To go back to ${1:-the version it ran} with it: docs/OPERATIONS.md, Backups and restore."
+}
+
+# The agent signing checksum an earlier run verified and baked into the console (.env's, on a re-run only): a release
+# check that fails this time keeps it (below).
+PREV_AGENT_CK=""
 if [ "$REUSE_ENV" = 1 ]; then
   # RE-RUN: reuse the existing .env verbatim — never regenerate secrets over a live deployment.
   # The pgdata volume keeps the ORIGINAL DB password (Postgres only reads POSTGRES_PASSWORD on
@@ -381,73 +483,52 @@ if [ "$REUSE_ENV" = 1 ]; then
     fi
     exit 1
   fi
-  mdm_load_env .env
-  version_preflight "${CURRENT_VERSION:-${SERVER_VERSION:-}}"
+  unset VITE_AGENT_CHECKSUM; mdm_load_env .env; PREV_AGENT_CK=${VITE_AGENT_CHECKSUM:-}
+  PSQL=(docker compose exec -T postgres psql -U "${DB_USER:-mdmesh}" -d "${DB_NAME:-mdmesh}")  # .env may name its own
+  # This directory's own stack is expected; another directory's is never touched.
+  mdm_stack_guard "${COMPOSE_PROJECT_NAME:-mdmesh}" 0
+  # The version the install runs (an older .env has only SERVER_VERSION, which a one-click update pins by digest).
+  _running=${CURRENT_VERSION:-${SERVER_VERSION:-}}; _running=${_running%%@*}
+  version_preflight "$_running"
   _env_base_url=${BASE_URL:-}
   mdm_check_base_url BASE_URL || { err "Fix BASE_URL in .env, then re-run."; exit 1; }
   [ "$BASE_URL" = "$_env_base_url" ] || setenv BASE_URL "$BASE_URL"   # the scheme was lower-cased: keep .env canonical
   HOST=${BASE_URL#*://}; HOST=${HOST%%/*}
-  if [ "${COMPOSE_PROFILES:-}" = "cloudflare" ]; then
-    MODE=1
-    COMPOSE_ARGS="--profile cloudflare"
-    EXTRA_NOTE="In Cloudflare, route the tunnel's public hostname ($HOST) to http://caddy:80."
-  else
-    MODE=2
-    COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.domain.yml"
-    EXTRA_NOTE="Make sure ${HOST} resolves to this server and ports 80/443 are open."
+  # The hosting mode stays the one .env has (install/lib/modes.sh); a mode given now doesn't change it.
+  _asked_mode=''; if mdm_given mode; then _asked_mode=$MODE; fi
+  MODE=$(mdm_mode_of_env)
+  if [ -n "$_asked_mode" ] && [ "$_asked_mode" != "$MODE" ]; then
+    warn "This install runs in $(mdm_mode_name "$MODE") mode, and a re-run keeps it: to move it to another, see docs/UPGRADING.md (Changing the hosting mode)."
   fi
+  PROXY_BIND=${MDMESH_BIND:-$MDM_PROXY_BIND_DEFAULT}; ORIGIN_TLS=${MDMESH_ORIGIN_TLS:-0}
+  # Moved out of the proxy mode with its `host` left: the edge drops it (docker/edge-peers.sh); say so here too.
+  if [ "$MODE" != 3 ]; then
+    case " $(printf '%s' "${TRUSTED_PROXIES:-}" | tr ',' ' ') " in
+      *" host "*) warn "TRUSTED_PROXIES in .env says host, which only the proxy mode reads: the edge ignores it. Set TRUSTED_PROXIES= (docs/UPGRADING.md, Changing the hosting mode)." ;;
+    esac
+  fi
+  mdm_mode_settings "$MODE" rerun
+  mdm_ports_guard
+  if [ -z "$REPO_VERSION" ]; then
+    warn "No automatic backup: this checkout has no release tag, so setup.sh can't tell whether the version changes. To take one: docs/OPERATIONS.md, Backups and restore."
+  elif [ "$REPO_VERSION" != "$_running" ]; then backup_before_update "$_running"; fi
 else
   if [ "$RESET" = 1 ] && [ -f .env ]; then
     warn "--reset: regenerating .env. If the old database still exists it needs the OLD password —"
     warn "run 'docker compose down -v' first for a genuinely clean slate."
   fi
+  # A new .env: no other install's containers or volumes may exist, or compose would take them over with new secrets.
+  # --reset over this directory's own .env keeps its warning above instead.
+  if [ "$RESET" = 1 ] && [ -f .env ]; then mdm_stack_guard mdmesh 0; else mdm_stack_guard mdmesh 1; fi
   version_preflight ""
-  if ! mdm_answered mode; then
-    echo "Hosting mode:"
-    echo "  1) Cloudflare Tunnel   (no open ports; Cloudflare manages TLS — needs a domain in Cloudflare)"
-    echo "  2) Your own domain     (open 80/443; Caddy auto-provisions a Let's Encrypt cert)"
-    MODE=""
-    while [ "$MODE" != "1" ] && [ "$MODE" != "2" ]; do
-      read -rp "Choose [1/2]: " MODE || { err "No selection (non-interactive run?). Aborting."; exit 1; }   # answer: mode
-      case "$MODE" in 1|2) ;; *) warn "Please enter 1 or 2." ;; esac
-    done
-  fi
+  mdm_mode_choose "Without Docker? Run sudo ./setup.sh --update --native (DEPLOY.md, Native)."
 
   DB_PASSWORD=$(rand)
   HASH_SECRET=$(rand)
   if [ -n "$REPO_VERSION" ]; then CURRENT_VERSION=$REPO_VERSION; fi   # else the heredoc's ${CURRENT_VERSION:-0.0.0}
 
-  if [ "$MODE" = "1" ]; then
-    mdm_answered host || read -rp "Public hostname devices will use (e.g. mdm.example.com): " HOST   # answer: host
-    mdm_check_host HOST || { err "Enter the hostname only, e.g. mdm.example.com, then re-run."; exit 1; }
-    while :; do
-      mdm_answered tunnel-token || read -rp "Cloudflare Tunnel token (Zero Trust → Tunnels → your tunnel): " TUNNEL_TOKEN   # answer: tunnel-token
-      mdm_prompt_ok tunnel-token TUNNEL_TOKEN && break
-    done
-    BASE_URL="https://${HOST}"
-    SITE_ADDRESS=":80"
-    ACME_EMAIL=""
-    COMPOSE_ARGS="--profile cloudflare"
-    COMPOSE_FILE="docker-compose.yml"
-    COMPOSE_PROFILES="cloudflare"
-    EXTRA_NOTE="In Cloudflare, route the tunnel's public hostname ($HOST) to http://caddy:80."
-  else
-    mdm_answered host || read -rp "Your domain (DNS already pointing here, e.g. mdm.example.com): " HOST   # answer: host
-    mdm_check_host HOST || { err "Enter the hostname only, e.g. mdm.example.com, then re-run."; exit 1; }
-    while :; do
-      mdm_answered acme-email || read -rp "Email for Let's Encrypt: " ACME_EMAIL   # answer: acme-email
-      mdm_prompt_ok acme-email ACME_EMAIL && break
-    done
-    BASE_URL="https://${HOST}"
-    SITE_ADDRESS="${HOST}"
-    TUNNEL_TOKEN=""
-    COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.domain.yml"
-    COMPOSE_FILE="docker-compose.yml:docker-compose.domain.yml"
-    COMPOSE_PROFILES=""
-    EXTRA_NOTE="Make sure ${HOST} resolves to this server and ports 80/443 are open."
-  fi
-  # Checked before .env is written (install/lib/url.sh), so a mistyped hostname leaves nothing behind.
-  mdm_check_base_url BASE_URL || { err "Check the hostname you entered (the name only, e.g. mdm.example.com), then re-run."; exit 1; }
+  # Checked before .env is written, so a mistyped hostname leaves nothing behind.
+  mdm_mode_questions
 
   # Owner-only from the start: written to a new mode-600 file (mktemp), then renamed over .env, so no other user can
   # read the secrets at any moment, and a --reset over a looser old .env does not keep its mode.
@@ -481,6 +562,7 @@ AUTO_UPDATE=0
 COMPOSE_PROJECT_NAME=mdmesh
 COMPOSE_FILE=${COMPOSE_FILE}
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
+$(mdm_mode_env)
 SMTP_HOST=
 SMTP_PORT=25
 SMTP_FROM=mdm@${HOST}
@@ -490,6 +572,14 @@ EOF
   mv -fT -- "$_envtmp" .env
   _envtmp=''; trap - INT TERM
   say "Wrote .env (secrets generated)."
+fi
+
+# Your own edge rules (site.d/*.caddy, install/lib/modes.sh): the directory and its absolute path in .env, on a new .env
+# and on the first re-run of an install from before 0.6.0. A path already in .env is kept as it is.
+if ! grep -q '^MDMESH_SITE_DIR=' .env; then
+  mdm_site_dir
+  # Not connected (it said why): left out of .env, so the next run tries again.
+  if [ -n "$MDMESH_SITE_DIR" ]; then setenv MDMESH_SITE_DIR "$MDMESH_SITE_DIR"; export MDMESH_SITE_DIR; fi
 fi
 
 # The supervisor polls this repo's GitHub Releases (updater + the verified agent-APK mirror behind
@@ -552,14 +642,10 @@ say "Checking GitHub Releases for the signed agent APK…"
 # enrollment QR matches a real, verified APK. The fetched file itself is NOT hosted here — in Docker, Caddy serves
 # /files/agent.apk straight from the supervisor's verified release mirror, so the download below is verification only.
 # Anonymous once the repo is public; honours GITHUB_TOKEN if set. Graceful, like native: no release, unreachable, no
-# signature or minisign, or no python3/curl on the host → warn and keep the SPA's debug defaults.
-VITE_AGENT_PACKAGE=""; VITE_AGENT_CHECKSUM=""; VITE_AGENT_APK_URL=""
+# signature or minisign, or no python3/curl on the host → warn and keep the agent an earlier run verified
+# (PREV_AGENT_CK: a failed check doesn't make it wrong, and the supervisor keeps serving it), else the SPA's debug defaults.
+VITE_AGENT_PACKAGE=""; VITE_AGENT_CHECKSUM=""; VITE_AGENT_APK_URL=""; QR_PROBLEM=""
 if [ -n "${GITHUB_REPO:-}" ] && command -v python3 >/dev/null && command -v curl >/dev/null; then
-  # agent_ck_ok CK: CK looks like an APK signing-certificate checksum (unpadded base64url of a SHA-256: 43 characters of
-  # A-Z a-z 0-9 _ -). It is written to .env, which this script reads as root on every re-run, so nothing else from a
-  # download may go there.
-  # (The letters are spelled out: a range like A-Z follows the locale and matches non-ASCII letters under en_US.UTF-8.)
-  agent_ck_ok() { case "$1" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;; esac; [ "${#1}" -eq 43 ]; }
   # minisign does the verifying. As root on a Debian/Ubuntu host, install it quietly like the native installer does;
   # otherwise the warning below says how.
   if ! command -v minisign >/dev/null 2>&1 && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
@@ -594,43 +680,47 @@ if [ -n "${GITHUB_REPO:-}" ] && command -v python3 >/dev/null && command -v curl
         "$SUPERVISOR_IMAGE" -V -p /verify/minisign.pub -m "/verify/release/$(basename -- "$msg")"
     }
     # shellcheck disable=SC2086
-    if { docker image inspect "$SUPERVISOR_IMAGE" >/dev/null 2>&1 || docker compose $COMPOSE_ARGS build supervisor >/dev/null 2>&1; } \
+    if { docker image inspect "$SUPERVISOR_IMAGE" >/dev/null 2>&1 || docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} build supervisor >/dev/null 2>&1; } \
        && docker run --rm --pull never --network none --entrypoint minisign "$SUPERVISOR_IMAGE" -v >/dev/null 2>&1; then
       MDM_MINISIGN=mdm_container_minisign
     fi
   fi
   REL_DIR=$(mktemp -d 2>/dev/null || true)
   if [ -z "$REL_DIR" ]; then
-    warn "Could not create a temporary directory for the release files — the console keeps its debug enrollment defaults."
+    QR_PROBLEM="Could not create a temporary directory for the release files"
   elif mdm_fetch_release_apk "$GITHUB_REPO" ./release/minisign.pub "$REL_DIR" /dev/null; then
-    if agent_ck_ok "$MDM_AGENT_CK"; then
+    if mdm_agent_ck_ok "$MDM_AGENT_CK"; then
       VITE_AGENT_PACKAGE="com.mdmesh.agent"; VITE_AGENT_CHECKSUM="$MDM_AGENT_CK"; VITE_AGENT_APK_URL="/files/agent.apk"
       say "Release APK verified (manifest signature + sha256; signing checksum ${MDM_AGENT_CK}) — the QR will point at /files/agent.apk."
     else
-      warn "The release manifest's APK signing checksum is malformed (not 43 base64url characters) — the console keeps its debug enrollment defaults."
+      QR_PROBLEM="The release manifest's APK signing checksum is malformed (not 43 base64url characters)"
     fi
+  elif command -v "${MDM_MINISIGN:-minisign}" >/dev/null 2>&1; then
+    QR_PROBLEM=$MDM_RELEASE_PROBLEM
   else
-    if command -v "${MDM_MINISIGN:-minisign}" >/dev/null 2>&1; then
-      warn "${MDM_RELEASE_PROBLEM} — the console keeps its debug enrollment defaults."
-    else
-      warn "minisign is unavailable (not on this host, and the supervisor image's could not be used), so the release manifest cannot be verified — install it (e.g. apt-get install minisign) and re-run ./setup.sh; until then the console keeps its debug enrollment defaults."
-    fi
+    QR_PROBLEM="minisign is unavailable (not on this host, and the supervisor image's could not be used), so the release manifest cannot be verified: install it (e.g. apt-get install minisign) and re-run ./setup.sh"
   fi
   [ -z "${MDM_RELEASE_NOTE:-}" ] || warn "${MDM_RELEASE_NOTE}. Set a new GITHUB_TOKEN in .env, or remove it."
   [ -z "$REL_DIR" ] || rm -rf -- "$REL_DIR"
 else
-  warn "No GitHub repo detected (or python3/curl missing) — skipping the release check; the console keeps its debug enrollment defaults."
+  QR_PROBLEM="No GitHub repo detected (or python3/curl missing), so the release check was skipped"
+fi
+if [ -z "$QR_PROBLEM" ]; then :
+elif mdm_agent_ck_ok "${PREV_AGENT_CK:-}"; then
+  VITE_AGENT_PACKAGE="com.mdmesh.agent"; VITE_AGENT_CHECKSUM="$PREV_AGENT_CK"; VITE_AGENT_APK_URL="/files/agent.apk"
+  warn "${QR_PROBLEM} — the console keeps the agent an earlier run verified (signing checksum ${PREV_AGENT_CK}); the next run checks again."
+else
+  warn "${QR_PROBLEM} — the console keeps its debug enrollment defaults."
 fi
 # Persist for the web image build: docker-compose.yml wires these as build args (compose reads .env
-# for substitution), so both this run and any later rebuild bake the same QR parameters.
-setenv VITE_AGENT_PACKAGE "$VITE_AGENT_PACKAGE"
-setenv VITE_AGENT_CHECKSUM "$VITE_AGENT_CHECKSUM"
-setenv VITE_AGENT_APK_URL "$VITE_AGENT_APK_URL"
+# for substitution), so both this run and any later rebuild bake the same QR parameters. One write: all three or none.
+setenv VITE_AGENT_PACKAGE "$VITE_AGENT_PACKAGE" VITE_AGENT_CHECKSUM "$VITE_AGENT_CHECKSUM" VITE_AGENT_APK_URL "$VITE_AGENT_APK_URL"
 export VITE_AGENT_PACKAGE VITE_AGENT_CHECKSUM VITE_AGENT_APK_URL
 
 say "Building + starting the stack…"
 # shellcheck disable=SC2086
-docker compose $COMPOSE_ARGS up -d --build
+docker compose ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} up -d --build \
+  || { err "docker compose up failed (above). $(mdm_up_hint)"; err "Then re-run ./setup.sh (it reuses your .env)."; exit 1; }
 
 say "Waiting for the server to finish first-boot (Liquibase)…"
 BOOTED=0
@@ -659,8 +749,6 @@ fi
 # Data safety: hmdm_init.en.sql is FRESH-DB-ONLY — it DELETEs configurations and re-inserts demo
 # rows, so it must NEVER run against live data. The gate is the settings row (only the seed creates
 # it); counting users does NOT work because Liquibase inserts the admin user on first boot.
-# shellcheck disable=SC2034  # PSQL is consumed by install/lib/db.sh
-PSQL=(docker compose exec -T postgres psql -U mdmesh -d mdmesh)
 case "$(mdm_db_state)" in
   fresh)  SEED=yes ;;
   seeded) SEED=no ;;
@@ -689,13 +777,29 @@ fi
 
 # Idempotent repairs that must run on EVERY install/upgrade, fresh or not (shared with the native
 # installer): the enrollment settings fix (createnewdevices + a default configuration) and the
-# aux-Headwind-app scrub. See install/sql/post_seed.sql for the rationale on each statement.
+# legacy seed-app scrub. See install/sql/post_seed.sql for the rationale on each statement.
 if ! mdm_post_seed install/sql/post_seed.sql; then
   err "Post-seed repairs failed — device enrollment would not work. Fix the error above and re-run ./setup.sh."; exit 1
 fi
 
+# The edge too: MDMesh is reached only through it. Checked after the seed and the repairs, which don't need it, so the
+# database is right either way; a failure still prints what follows (a new admin password is shown only here), then
+# fails the run.
+EDGE_UP=1
+mdm_edge_up || EDGE_UP=0
+# An edge that lost its ports earlier (a console update on a list that leaves the domain file out).
+if [ "$MODE" = 2 ] && ! mdm_list_has_domain && [ -z "$(mdm_edge_ports)" ]; then
+  ENTRY="no port 80 or 443 found published"
+  EXTRA_NOTE="Unless something of yours forwards ${HOST} to the edge, set in .env  COMPOSE_FILE='${COMPOSE_FILE}:docker-compose.domain.yml'  and run ./setup.sh again, before any update or rollback in the console."
+fi
+
 echo
-say "== MDMesh is up =="
+if [ "$EDGE_UP" = 1 ]; then
+  say "== MDMesh is up =="
+else
+  err "== MDMesh is installed, but its edge is not up (above), so it can't be reached yet. Fix that, then run"
+  err "   ./setup.sh again (it reuses your .env; the details below stay valid). =="
+fi
 echo "  Console:        ${BASE_URL}"
 echo "  REST API base:  ${BASE_URL}/rest"
 echo "  Recovery page:  ${BASE_URL}/recovery"
@@ -707,15 +811,22 @@ else
 fi
 echo
 echo "  Access is via the URL above only — Postgres and the server publish no host ports;"
-echo "  the edge (Caddy) is the single entry point ($([ "$MODE" = "1" ] && echo "Cloudflare Tunnel" || echo "ports 80/443"))."
+echo "  the edge (Caddy) is the single entry point (${ENTRY})."
 echo
 if [ "$SEED" = yes ]; then
   warn "Sign in with the temporary password — you'll be required to set your own on first login."
   echo
 fi
 echo "Next: $EXTRA_NOTE"
-if [ -n "${VITE_AGENT_CHECKSUM:-}" ]; then
-  echo "Agent APK: ${BASE_URL}/files/agent.apk (served from the supervisor's verified release mirror; the enrollment QR is baked to match)."
-else
-  echo "Host the agent APK and enroll devices from the console's Enroll page (it builds the QR with ${BASE_URL})."
+if [ "$MODE" = 3 ] && [ "$ORIGIN_TLS" = 1 ]; then
+  echo "      Your proxy trusts MDMesh's CA: docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./mdmesh-origin-ca.crt"
 fi
+if [ -n "${VITE_AGENT_CHECKSUM:-}" ] && [ -z "$QR_PROBLEM" ]; then
+  echo "Agent APK: ${BASE_URL}/files/agent.apk (served from the supervisor's verified release mirror; the enrollment QR is baked to match)."
+elif [ -n "${VITE_AGENT_CHECKSUM:-}" ]; then
+  echo "Agent APK: ${BASE_URL}/files/agent.apk (served from the supervisor's verified release mirror; the release check failed, so the enrollment QR keeps the agent an earlier run verified)."
+else
+  echo "No release agent verified yet, so the console's enrollment QR expects a debug agent: re-run ./setup.sh once the release check passes."
+fi
+# Not reachable without its edge: the run fails, after the details above.
+[ "$EDGE_UP" = 1 ] || exit 1
