@@ -195,6 +195,7 @@ export interface DeviceView {
         imei?: string;
     };
     reportedImeis?: string[];
+    reportedIccids?: string[];
     phone?: string;
     publicIp?: string;
     serial?: string;

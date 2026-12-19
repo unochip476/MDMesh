@@ -37,6 +37,8 @@ export interface DeviceView {
   info?: { imei?: string };
   /** IMEIs the current agent reported in its last check-in, one per SIM slot. */
   reportedImeis?: string[];
+  /** ICCIDs the current agent last reported. */
+  reportedIccids?: string[];
   phone?: string;
   publicIp?: string;
   serial?: string;

@@ -241,7 +241,7 @@ export function DevicesPage() {
 
   // Server-side search (debounced): the list is one request of up to 1000, so the query goes to the API too. Until
   // that answer arrives the loaded list is filtered here; after it, the server's matches are shown as they are (it
-  // also matches serial, model, IMEI, group names and other fields this page does not hold).
+  // also matches serial, model, IMEI, ICCID, group names and other fields this page does not hold).
   // useDevices applies only the latest request's answer and reports which search it answers (serverQuery).
   const firstSearch = useRef(true);
   const requested = useRef('');
@@ -302,7 +302,7 @@ export function DevicesPage() {
         if (type !== 'all' && kind(d) !== type) return false;
         if (dupOnly && dupOf(d) <= 1) return false;
         if (textFilter) {
-          const hay = [d.number, d.description, d.serial, d.imei, d.info?.imei, ...(d.reportedImeis ?? []), d.phone, configName(d), ...(d.groups ?? []).map((g) => g.name)]
+          const hay = [d.number, d.description, d.serial, d.imei, d.info?.imei, ...(d.reportedImeis ?? []), ...(d.reportedIccids ?? []), d.phone, configName(d), ...(d.groups ?? []).map((g) => g.name)]
             .filter(Boolean)
             .join(' ')
             .toLowerCase();
@@ -966,7 +966,7 @@ export function DevicesPage() {
         <SearchInput
           className="v2-devices-search"
           aria-label="Search devices"
-          placeholder="Name, number, IMEI or configuration"
+          placeholder="Name, number, IMEI, ICCID or configuration"
           value={q}
           onChange={setQ}
         />

@@ -788,4 +788,23 @@ public class AgentCheckInLimitsTest {
         tel.putObject("identity").putArray("imei").add(" ");
         assertNull(AgentResource.reportedImeis(tel));
     }
+    @Test
+    public void reportedIccidsKeepOnlyBoundedDigitStrings() {
+        ObjectNode tel = JsonNodeFactory.instance.objectNode();
+        tel.putObject("identity").putArray("iccid")
+                .add("0012345678901234567").add(1234567890123456789L).addNull()
+                .add("001234567890123456").add("1234567890123456789012")
+                .add("12345678901234567").add("12345678901234567890123").add("123456789012345678X");
+        assertEquals(Arrays.asList("0012345678901234567", "001234567890123456", "1234567890123456789012"),
+                Arrays.asList(AgentResource.reportedIccids(tel)));
+        for (int i = 0; i < 20; i++) {
+            ((com.fasterxml.jackson.databind.node.ArrayNode) tel.path("identity").path("iccid"))
+                    .add("0000000000000000000" + i);
+        }
+        assertEquals(16, AgentResource.reportedIccids(tel).length);
+        assertNull(AgentResource.reportedIccids(null));
+        assertNull(AgentResource.reportedIccids(JsonNodeFactory.instance.objectNode()));
+        tel.putObject("identity").put("iccid", "0012345678901234567");
+        assertNull(AgentResource.reportedIccids(tel));
+    }
 }

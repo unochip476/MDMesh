@@ -3467,4 +3467,37 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="26.12.19-deviceState-reportedIccids" author="unochip476" context="common">
+        <comment>Column,new: device_state#reportedIccids, the ICCIDs in the telemetry of the device's last check-in
+            (identity.iccid: active subscriptions), so the device search matches them without reading the telemetry.
+            The check-in writes it from the telemetry it has already parsed: string elements of 18-22 ASCII digits, the first 16.
+            NULL when there are none. Filled here for every device that has reported, so a
+            device that has been offline since the update is found too. A telemetry text PostgreSQL can't read as
+            JSONB (an escaped NUL, a lone surrogate, a number out of range) leaves that device NULL until it next
+            checks in; it can't fail the update. Rows without "iccid" in their text aren't parsed at all.</comment>
+        <sql splitStatements="false"><![CDATA[
+            ALTER TABLE device_state ADD COLUMN reportedIccids TEXT[];
+            CREATE FUNCTION pg_temp.mdm_reported_iccids(snapshot TEXT) RETURNS TEXT[] LANGUAGE plpgsql AS $$
+            DECLARE
+                iccids JSONB;
+            BEGIN
+                iccids := snapshot::jsonb #> '{identity,iccid}';
+                IF jsonb_typeof(iccids) IS DISTINCT FROM 'array' THEN
+                    RETURN NULL;
+                END IF;
+                RETURN (SELECT array_agg(v ORDER BY n) FROM (
+                    SELECT e #>> '{}' AS v, n FROM jsonb_array_elements(iccids) WITH ORDINALITY AS a(e, n)
+                    WHERE jsonb_typeof(e) = 'string' AND e #>> '{}' ~ '^[0-9]{18,22}$'
+                    ORDER BY n LIMIT 16) first);
+            EXCEPTION WHEN data_exception OR program_limit_exceeded THEN
+                RETURN NULL;
+            END;
+            $$;
+            UPDATE device_state SET reportedIccids = pg_temp.mdm_reported_iccids(telemetry)
+            WHERE telemetry LIKE '%"iccid"%';
+            DROP FUNCTION pg_temp.mdm_reported_iccids(TEXT);
+        ]]></sql>
+        <rollback>ALTER TABLE device_state DROP COLUMN reportedIccids;</rollback>
+    </changeSet>
+
 </databaseChangeLog>

@@ -104,6 +104,9 @@ public class AgentResource {
      */
     private static final int MAX_REPORTED_IMEIS = 4;
     private static final Pattern REPORTED_IMEI = Pattern.compile("[!-~]{1,32}");
+    // Bound the SIM identifiers retained for search; match the agent's digit and length validation.
+    private static final int MAX_REPORTED_ICCIDS = 16;
+    private static final Pattern REPORTED_ICCID = Pattern.compile("[0-9]{18,22}");
     // Each result is one UPDATE. Current agents send at most 1000 per check-in; the rest of a backlog follows on the
     // next ones. Past this count the server stops and reports how many it took (resultsAccepted), so the agent
     // resends the remainder rather than losing it. Older agents that send everything at once never get near it.
@@ -448,6 +451,7 @@ public class AgentResource {
             }
             row.setTelemetry(telJson);
             row.setReportedImeis(reportedImeis(tel));
+            row.setReportedIccids(reportedIccids(tel));
             row.setUpdatedAt(System.currentTimeMillis());
             unlessRefused(deviceNumber, "state", () -> commandDAO.upsertState(row));
             // Mirror the Android version into the device row (infojson) so the device LIST — which
@@ -943,15 +947,24 @@ public class AgentResource {
      * telemetry as sent, so a device whose snapshot is too large to store is still found by its IMEI.
      */
     static String[] reportedImeis(JsonNode tel) {
-        JsonNode imeis = tel == null ? null : tel.path("identity").path("imei");
-        if (imeis == null || !imeis.isArray()) {
+        return reportedIdentifiers(tel, "imei", REPORTED_IMEI, MAX_REPORTED_IMEIS);
+    }
+
+    /** ICCIDs this check-in reports for SIM search; do not log the identifiers. */
+    static String[] reportedIccids(JsonNode tel) {
+        return reportedIdentifiers(tel, "iccid", REPORTED_ICCID, MAX_REPORTED_ICCIDS);
+    }
+
+    private static String[] reportedIdentifiers(JsonNode tel, String field, Pattern pattern, int limit) {
+        JsonNode identifiers = tel == null ? null : tel.path("identity").path(field);
+        if (identifiers == null || !identifiers.isArray()) {
             return null;
         }
         List<String> found = new ArrayList<>();
-        for (JsonNode imei : imeis) {
-            if (imei.isTextual() && REPORTED_IMEI.matcher(imei.textValue()).matches()) {
-                found.add(imei.textValue());
-                if (found.size() == MAX_REPORTED_IMEIS) {
+        for (JsonNode identifier : identifiers) {
+            if (identifier.isTextual() && pattern.matcher(identifier.textValue()).matches()) {
+                found.add(identifier.textValue());
+                if (found.size() == limit) {
                     break;
                 }
             }

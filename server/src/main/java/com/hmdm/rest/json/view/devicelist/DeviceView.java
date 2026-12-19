@@ -207,6 +207,11 @@ public class DeviceView {
         return device.getReportedImeis();
     }
 
+    @ApiModelProperty("ICCIDs the current agent last reported")
+    public String[] getReportedIccids() {
+        return device.getReportedIccids();
+    }
+
     @ApiModelProperty("An info on device state submitted by device to MDM server")
     public DeviceInfoView getInfo() {
         return deviceInfo;

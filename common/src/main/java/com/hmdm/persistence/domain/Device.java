@@ -112,6 +112,9 @@ public class Device implements CustomerData, Serializable {
     /** device_state.reportedImeis, read by the device list only; the check-in owns it. */
     @JsonIgnore
     private String[] reportedImeis;
+    /** device_state.reportedIccids, read by the device list only; the check-in owns it. */
+    @JsonIgnore
+    private String[] reportedIccids;
 
     public Device() {
     }
@@ -122,6 +125,14 @@ public class Device implements CustomerData, Serializable {
 
     public void setReportedImeis(String[] reportedImeis) {
         this.reportedImeis = reportedImeis;
+    }
+
+    public String[] getReportedIccids() {
+        return this.reportedIccids;
+    }
+
+    public void setReportedIccids(String[] reportedIccids) {
+        this.reportedIccids = reportedIccids;
     }
 
     public String getHardwareId() {

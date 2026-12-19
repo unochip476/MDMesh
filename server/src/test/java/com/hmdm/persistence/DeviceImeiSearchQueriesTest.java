@@ -58,6 +58,7 @@ public class DeviceImeiSearchQueriesTest {
     private static final String PASSWORD = System.getenv("MDMESH_TEST_PG_PASSWORD");
 
     private static final String CHANGESET = "26.11.23-deviceState-reportedImeis";
+    private static final String ICCID_CHANGESET = "26.12.19-deviceState-reportedIccids";
     private static final String TELEMETRY_AT_CHANGESET = "26.12.08-deviceState-telemetryAt";
 
     private static String schema;
@@ -108,17 +109,19 @@ public class DeviceImeiSearchQueriesTest {
     }
 
     /**
-     * Devices whose agents reported before the update that added device_state.reportedImeis (and telemetryAt), and
+     * Devices whose agents reported before the updates that added reportedImeis, reportedIccids and telemetryAt, and
      * have not checked in since: the schema goes back to before those changesets (their rollbacks), they are stored
      * as such a server stored them (telemetry only), and the changesets run again.
      */
     private static void reportedBeforeTheUpgrade(String url) throws Exception {
-        sql("ALTER TABLE " + schema + ".device_state DROP COLUMN reportedImeis, DROP COLUMN telemetryAt",
+        sql("ALTER TABLE " + schema + ".device_state DROP COLUMN reportedImeis, DROP COLUMN telemetryAt,"
+                        + " DROP COLUMN reportedIccids",
                 "DELETE FROM " + schema + ".databasechangelog WHERE id IN ('" + CHANGESET + "', '"
-                        + TELEMETRY_AT_CHANGESET + "')");
+                        + TELEMETRY_AT_CHANGESET + "', '" + ICCID_CHANGESET + "')");
         upgradeCustomer = customer();
         offline = device(upgradeCustomer, "offline-" + upgradeCustomer, null, null);
-        stateBeforeUpgrade(offline, "{\"identity\":{\"imei\":[\"868681234567890\",\"868689876543210\"]},"
+        stateBeforeUpgrade(offline, "{\"identity\":{\"imei\":[\"868681234567890\",\"868689876543210\"],"
+                + "\"iccid\":[\"0012345678901234567\",\"0098765432101234567\"]},"
                 + "\"dynamic\":{\"wifi\":{\"ssid\":\"lobby\"}}}");
         messy = device(upgradeCustomer, "messy-" + upgradeCustomer, null, null);
         stateBeforeUpgrade(messy, "{\"identity\":{\"imei\":[\"868680000000001\",42,null,\"\",\"with space\","
@@ -126,7 +129,7 @@ public class DeviceImeiSearchQueriesTest {
         silent = device(upgradeCustomer, "silent-" + upgradeCustomer, null, null);
         stateBeforeUpgrade(silent, null); // checked in, but never reported telemetry
         String[] unreadable = {
-                "{\"identity\":{\"imei\":[\"868681234567890\"]},\"model\":\"\\u0000\"}",
+                "{\"identity\":{\"imei\":[\"868681234567890\"],\"iccid\":[\"0012345678901234567\"]},\"model\":\"\\u0000\"}",
                 "{\"identity\":{\"imei\":[\"86868\\u0000\"]}}",
                 "{\"identity\":{\"imei\":[\"868681234567890\"]},\"\\u0000\":true}",
                 "{\"identity\":{\"imei\":[\"868681234567890\"]},\"model\":\"\\ud800\"}",
@@ -494,5 +497,62 @@ public class DeviceImeiSearchQueriesTest {
         assertEquals(Collections.singletonList(unreported), order.subList(0, 1));
         assertEquals(new HashSet<>(Arrays.asList(agentOff, moved)), new HashSet<>(order.subList(1, 3)));
         assertEquals(new HashSet<>(Arrays.asList(agentKiosk, legacyKiosk)), new HashSet<>(order.subList(3, 5)));
+    }
+    @Test
+    public void preUpgradeIccidsAreSearchableOnBothSlotsWithoutDuplicates() throws Exception {
+        int u = user(upgradeCustomer, true);
+        matches(request(upgradeCustomer, u, "0012345678901234567"), offline);
+        matches(request(upgradeCustomer, u, "0098765432101234567"), offline);
+        matches(request(upgradeCustomer, u, "01234567"), offline);
+        assertEquals(Arrays.asList("0012345678901234567", "0098765432101234567"),
+                Arrays.asList(listed(upgradeCustomer, offline).getReportedIccids()));
+        for (int id : unreadableIds) assertNull(listed(upgradeCustomer, id).getReportedIccids());
+    }
+
+    private static void simCheckIn(String number, long at, String telemetry, String... iccids) {
+        DeviceState row = new DeviceState();
+        row.setDeviceNumber(number);
+        row.setUpdatedAt(at);
+        row.setTelemetry(telemetry);
+        row.setReportedIccids(iccids.length == 0 ? null : iccids);
+        injector.getInstance(DeviceStateMapper.class).upsert(row);
+    }
+
+    @Test
+    public void iccidSearchRespectsGroupAndCustomerAccessAndRefreshesWithTelemetry() throws Exception {
+        int c = customer(), other = customer(), admin = user(c, true), restricted = user(c, false);
+        String iccid = "0000000000000012345", replacement = "0000000000000098765";
+        String visibleNumber = "sim-visible-" + c;
+        int visible = device(c, visibleNumber, null, null);
+        int hidden = device(c, "sim-hidden-" + c, null, null);
+        device(other, "sim-other-" + c, null, null);
+        simCheckIn(visibleNumber, 1000L, "{\"identity\":{}}", iccid);
+        simCheckIn("sim-hidden-" + c, 1000L, "{\"identity\":{}}", iccid);
+        simCheckIn("sim-other-" + c, 1000L, "{\"identity\":{}}", iccid);
+        int group = (int) scalar("INSERT INTO " + schema + ".groups (name,customerId) VALUES ('allowed'," + c + ") RETURNING id");
+        sql("INSERT INTO " + schema + ".deviceGroups (deviceId,groupId) VALUES (" + visible + "," + group + ")",
+                "INSERT INTO " + schema + ".userDeviceGroupsAccess (userId,groupId) VALUES (" + restricted + "," + group + ")");
+        matches(request(c, admin, iccid), visible, hidden);
+        matches(request(c, restricted, "0012345"), visible);
+        DeviceSearchRequest paged = request(c, admin, iccid);
+        paged.setPageSize(1);
+        DeviceMapper mapper = injector.getInstance(DeviceMapper.class);
+        assertEquals(1, mapper.getAllDevices(paged).size());
+        assertEquals(2L, (long) mapper.countAllDevices(paged));
+        List<Integer> found = new ArrayList<>();
+        for (DeviceLookupItem d : mapper.lookupDevices(restricted, c, "%0012345%", 10)) found.add(d.getId());
+        assertEquals(Collections.singletonList(visible), found);
+        simCheckIn(visibleNumber, 2000L, null);
+        matches(request(c, restricted, iccid), visible);
+        simCheckIn(visibleNumber, 3000L, "{\"identity\":{}}", replacement);
+        matches(request(c, restricted, iccid));
+        matches(request(c, restricted, replacement), visible);
+        simCheckIn(visibleNumber, 4000L, "{\"identity\":{\"iccid\":[]}}");
+        matches(request(c, restricted, replacement));
+        DeviceSearchRequest fast = request(c, admin, iccid);
+        fast.setFastSearch(true);
+        matches(fast);
+        fast.setValue(visibleNumber);
+        matches(fast, visible);
     }
 }

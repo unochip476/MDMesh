@@ -65,6 +65,7 @@
         <result property="fastSearch" column="fastSearch"/>
         <result property="hardwareId" column="hardwareid"/>
         <result property="reportedImeis" column="reportedImeis" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+        <result property="reportedIccids" column="reportedIccids" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
 
         <collection property="groups" ofType="com.hmdm.rest.json.LookupItem">
             <result property="id" column="groupId"/>
@@ -101,6 +102,10 @@
         EXISTS (SELECT 1 FROM unnest(deviceState.reportedImeis) AS reportedImei WHERE reportedImei ILIKE #{value})
     </sql>
 
+    <sql id="reportedIccidMatches">
+        EXISTS (SELECT 1 FROM unnest(deviceState.reportedIccids) AS reportedIccid WHERE reportedIccid ILIKE #{value})
+    </sql>
+
     <!-- Whether the device is in kiosk mode, as it reports it: the MDMesh agent in device_state.kioskActive, the legacy
          launcher in its info. The agent's report wins, so a device moved off the legacy launcher isn't read from its
          last legacy report. Needs device_state joined as deviceState. -->
@@ -118,7 +123,8 @@
         <if test="value != null &amp;&amp; !fastSearch">
         (
             COALESCE(CASE WHEN devices.number ILIKE #{value} THEN 16 END, 0) +
-            COALESCE(CASE WHEN devices.imei ILIKE #{value} OR <include refid="reportedImeiMatches"/> THEN 8 END, 0) +
+            COALESCE(CASE WHEN devices.imei ILIKE #{value} OR <include refid="reportedImeiMatches"/>
+                              OR <include refid="reportedIccidMatches"/> THEN 8 END, 0) +
             COALESCE(CASE WHEN devices.phone ILIKE #{value} THEN 4 END, 0) +
             COALESCE(CASE WHEN devices.description ILIKE #{value} THEN 2 END, 0)
             )
@@ -180,6 +186,7 @@
             OR devices.publicIp ILIKE #{value}
             OR devices.infojson -&gt;&gt; 'imei' ILIKE #{value}
             OR <include refid="reportedImeiMatches"/>
+            OR <include refid="reportedIccidMatches"/>
             OR devices.infojson -&gt;&gt; 'phone' ILIKE #{value}
             OR devices.infojson -&gt;&gt; 'model' ILIKE #{value}
             OR devices.infojson -&gt;&gt; 'serial' ILIKE #{value}
@@ -281,7 +288,7 @@
                devices.infojson ->> 'androidVersion' AS androidVersion,
                devices.infojson ->> 'serial' AS serial,
                devices.custom1, devices.custom2, devices.custom3, devices.oldNumber, devices.fastSearch,
-               devices.hardwareid, deviceState.reportedImeis,
+               devices.hardwareid, deviceState.reportedImeis, deviceState.reportedIccids,
                groups.id AS groupId, groups.name AS groupName,
                configurations.name as configName,
                applications.pkg AS launcherPkg,
@@ -326,6 +333,7 @@
             OR devices.publicIp ILIKE #{value}
             OR devices.infojson -&gt;&gt; 'imei' ILIKE #{value}
             OR <include refid="reportedImeiMatches"/>
+            OR <include refid="reportedIccidMatches"/>
             OR devices.infojson -&gt;&gt; 'phone' ILIKE #{value}
             OR devices.infojson -&gt;&gt; 'model' ILIKE #{value}
             OR devices.infojson -&gt;&gt; 'serial' ILIKE #{value}
@@ -517,7 +525,9 @@
                                 COALESCE(CASE WHEN devices.number ILIKE #{filter} THEN 4 END, 0) +
                                 COALESCE(CASE WHEN devices.imei ILIKE #{filter}
                                     OR EXISTS (SELECT 1 FROM unnest(deviceState.reportedImeis) AS reportedImei
-                                               WHERE reportedImei ILIKE #{filter}) THEN 2 END, 0) +
+                                               WHERE reportedImei ILIKE #{filter})
+                                    OR EXISTS (SELECT 1 FROM unnest(deviceState.reportedIccids) AS reportedIccid
+                                               WHERE reportedIccid ILIKE #{filter}) THEN 2 END, 0) +
                                 COALESCE(
                                         CASE WHEN devices.infojson -&gt;&gt; 'imei' ILIKE #{filter} THEN 1 END,
                                         0)
@@ -541,6 +551,8 @@
                          OR devices.infojson -&gt;&gt; 'imei' ILIKE #{filter}
                          OR EXISTS (SELECT 1 FROM unnest(deviceState.reportedImeis) AS reportedImei
                                     WHERE reportedImei ILIKE #{filter})
+                         OR EXISTS (SELECT 1 FROM unnest(deviceState.reportedIccids) AS reportedIccid
+                                    WHERE reportedIccid ILIKE #{filter})
                      )
                  ORDER BY searchPriority DESC
              ) searchRsults
