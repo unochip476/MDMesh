@@ -26,17 +26,17 @@ function simRows(value: unknown) {
     const carrier =
       typeof sim.carrierName === 'string' && sim.carrierName.trim()
         ? sim.carrierName
-        : 'Operatore sconosciuto';
+        : 'Unknown carrier';
 
     const kind =
       sim.embedded === true ? 'eSIM' :
-      sim.embedded === false ? 'SIM fisica' :
-      'Tipo sconosciuto';
+      sim.embedded === false ? 'Physical SIM' :
+      'Unknown type';
 
     const iccid =
       typeof sim.iccid === 'string' && sim.iccid.trim()
         ? sim.iccid
-        : 'Non disponibile';
+        : 'Unavailable';
 
     return {
       key: `sim-${index}`,

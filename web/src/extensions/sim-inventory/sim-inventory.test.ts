@@ -46,7 +46,7 @@ describe('SIM inventory extension', () => {
 
     expect(result).toHaveLength(1);
     expect(result[0].label).toContain('Slot 1');
-    expect(result[0].label).toContain('SIM fisica');
+    expect(result[0].label).toContain('Physical SIM');
     expect(result[0].value).toContain('8939012345678901234');
   });
 
@@ -67,7 +67,7 @@ describe('SIM inventory extension', () => {
     ]);
 
     expect(result[0].label).toContain('eSIM');
-    expect(result[0].value).toContain('Non disponibile');
+    expect(result[0].value).toContain('Unavailable');
   });
 
   it('handles unavailable identity information', () => {
@@ -80,7 +80,7 @@ describe('SIM inventory extension', () => {
     const result = rows([{}]);
 
     expect(result[0].label).toContain('SIM 1');
-    expect(result[0].label).toContain('Operatore sconosciuto');
-    expect(result[0].value).toContain('Non disponibile');
+    expect(result[0].label).toContain('Unknown carrier');
+    expect(result[0].value).toContain('Unavailable');
   });
 });
