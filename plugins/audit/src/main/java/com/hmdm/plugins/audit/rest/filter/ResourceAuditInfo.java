@@ -41,6 +41,8 @@ import java.util.stream.Stream;
 public enum ResourceAuditInfo {
     LOGIN("POST", "/rest/public/auth/login", true, "plugin.audit.action.user.login", true, true),
     JWT_LOGIN("POST", "/rest/public/jwt/login", true, "plugin.audit.action.jwt.login", true, false),
+    // The exported SIM identifiers and search terms must not enter the audit payload.
+    EXPORT_SIM_INVENTORY("POST", "/rest/private/devices/exportSimInventory", true, "plugin.audit.action.export.sim.inventory", false, true),
     UPDATE_DEVICE("PUT", "/rest/private/devices", true, "plugin.audit.action.update.device", AuditBody.DEVICE, true),
     REMOVE_DEVICE("DELETE", "/rest/private/devices", false, "plugin.audit.action.remove.device", true, true),
     UPDATE_CONFIG("PUT", "/rest/private/configurations", true, "plugin.audit.action.update.configuration", AuditBody.CONFIGURATION, true),

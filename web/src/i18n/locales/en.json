@@ -240,6 +240,21 @@
   "devices.event.launchersUnhidden": {
     "defaultMessage": "Hidden launchers shown again"
   },
+  "devices.simExport.all": {
+    "defaultMessage": "Export SIM inventory (CSV)"
+  },
+  "devices.simExport.capped": {
+    "defaultMessage": "Narrow the search or select devices to export."
+  },
+  "devices.simExport.failed": {
+    "defaultMessage": "SIM inventory export failed"
+  },
+  "devices.simExport.help": {
+    "defaultMessage": "Export last reported ICCIDs. Import identifiers as text in spreadsheets."
+  },
+  "devices.simExport.selected": {
+    "defaultMessage": "Export selected SIMs (CSV)"
+  },
   "enroll.config.noServerDefault": {
     "defaultMessage": "No server default"
   },

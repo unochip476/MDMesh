@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useIntl } from 'react-intl';
 import { forceSync } from '../api/commands';
 import { listConfigurations, type ConfigurationSummary } from '../api/configurations';
-import type { DeviceView } from '../api/devices';
+import { exportSimInventory, type DeviceView } from '../api/devices';
 import { LOAD_DEVICES_FAILED, useDevices } from '../data/useDevices';
 import { useNow } from '../data/useNow';
 import { CORE_ACTION_ACCESS } from '../ext/core/access';
@@ -42,6 +42,7 @@ import {
   IconButton,
   IconCards,
   IconDevices,
+  IconDownload,
   IconPlus,
   IconSync,
   IconTable,
@@ -479,6 +480,37 @@ export function DevicesPage() {
     if (!canSelect) setSelected((prev) => (prev.size === 0 ? prev : new Set()));
   }, [canSelect]);
   const selectionActive = canSelect && selectedIds.length > 0;
+
+  // Export the entire filtered list (all local pages), or only the explicit selection.
+  // Never label a capped or still-changing search as a complete export.
+  const [exporting, setExporting] = useState(false);
+  const exportRows = selectionActive ? selectedRows : sorted;
+  const exportCapped = !selectionActive && total > devices.length;
+  const exportReady = settled && known && !error && !settling && q.trim() === serverQuery
+    && (!(syncFiltered || status === 'online') || check === 'complete') && !exportCapped && exportRows.length > 0;
+  async function downloadSimInventory() {
+    if (!exportReady || exporting) return;
+    setExporting(true);
+    try {
+      const csv = await exportSimInventory(exportRows.map((d) => d.id), serverQuery);
+      const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'sim-inventory.csv';
+      document.body.appendChild(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      toast.push('err', intl.formatMessage({ id: 'devices.simExport.failed', defaultMessage: 'SIM inventory export failed' }), errText(e));
+    } finally {
+      setExporting(false);
+    }
+  }
+
 
   // The device last toggled: Shift with the next one selects, or clears, every device between them on this page, in
   // the list's order, to match it.
@@ -921,11 +953,26 @@ export function DevicesPage() {
         title="Devices"
         subtitle={subtitle}
         actions={
-          canEdit ? (
-            <ButtonLink to={paths.enroll} variant="primary" size="lg" icon={<IconPlus />}>
-              Enroll device
-            </ButtonLink>
-          ) : undefined
+          <>
+            <Button
+              size="lg"
+              icon={<IconDownload />}
+              disabled={!exportReady || exporting}
+              title={exportCapped
+                ? intl.formatMessage({ id: 'devices.simExport.capped', defaultMessage: 'Narrow the search or select devices to export.' })
+                : intl.formatMessage({ id: 'devices.simExport.help', defaultMessage: 'Export last reported ICCIDs. Import identifiers as text in spreadsheets.' })}
+              onClick={() => void downloadSimInventory()}
+            >
+              {selectionActive
+                ? intl.formatMessage({ id: 'devices.simExport.selected', defaultMessage: 'Export selected SIMs (CSV)' })
+                : intl.formatMessage({ id: 'devices.simExport.all', defaultMessage: 'Export SIM inventory (CSV)' })}
+            </Button>
+            {canEdit ? (
+              <ButtonLink to={paths.enroll} variant="primary" size="lg" icon={<IconPlus />}>
+                Enroll device
+              </ButtonLink>
+            ) : null}
+          </>
         }
       />
 
