@@ -7,6 +7,7 @@
 	"plugin.audit.action.copy.configuration": "Configurazione copiata",
 	"plugin.audit.action.remove.configuration": "Configurazione rimossa",
 	"plugin.audit.action.update.device": "Dispositivo aggiornato",
+	"plugin.audit.action.export.sim.inventory": "Inventario SIM esportato",
 	"plugin.audit.action.remove.device": "Dispositivo rimosso",
 	"plugin.audit.action.update.application": "Applicazione aggiornata",
 	"plugin.audit.action.update.webapp": "Applicazione Web aggiornata",

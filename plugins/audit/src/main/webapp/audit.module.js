@@ -62,6 +62,7 @@ angular.module('plugin-audit', ['ngResource', 'ui.bootstrap', 'ui.router', 'ngTa
             "plugin.audit.action.copy.configuration",
             "plugin.audit.action.remove.configuration",
             "plugin.audit.action.update.device",
+            "plugin.audit.action.export.sim.inventory",
             "plugin.audit.action.remove.device",
             "plugin.audit.action.update.application",
             "plugin.audit.action.update.webapp",

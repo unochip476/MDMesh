@@ -131,6 +131,11 @@ export async function updateDeviceDescription(
   await apiClient.postText(`/private/devices/${deviceId}/description`, description);
 }
 
+/** Audited, scoped export of the selected device IDs from the current search. */
+export async function exportSimInventory(ids: number[], value: string): Promise<string> {
+  return apiClient.post<string>('/private/devices/exportSimInventory', { ids, value });
+}
+
 export async function searchDevices(
   req: DeviceSearchRequest = {},
 ): Promise<DeviceListView> {

@@ -173,6 +173,42 @@ public class DeviceResource {
 
     }
 
+    /** Export exactly the selected rows of the user's scoped search, not arbitrary device IDs. */
+    public static class SimInventoryExportRequest {
+        public List<Integer> ids;
+        public String value;
+    }
+
+    @POST
+    @Path("/exportSimInventory")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response exportSimInventory(SimInventoryExportRequest request) {
+        if (SecurityContext.get() == null || !SecurityContext.get().getCurrentUser().isPresent()) {
+            return Response.PERMISSION_DENIED();
+        }
+        if (request == null || request.ids == null || request.ids.isEmpty()
+                || request.ids.size() > 1000 || request.ids.stream().anyMatch(id -> id == null || id <= 0)
+                || request.ids.stream().distinct().count() != request.ids.size()) {
+            return Response.ERROR("error.device.export.invalid");
+        }
+
+        // Re-run the same tenant/group-scoped search as Devices, never an unscoped lookup.
+        DeviceSearchRequest search = new DeviceSearchRequest();
+        search.setValue(request.value == null ? "" : request.value);
+        search.setPageSize(1000);
+        Map<Integer, Device> accessible = new HashMap<>();
+        for (Device device : deviceDAO.getAllDevices(search).getItems()) {
+            accessible.put(device.getId(), device);
+        }
+        // A stale or inaccessible ID fails the whole export. No partial data or indication of which ID exists.
+        if (!accessible.keySet().containsAll(request.ids)) {
+            return Response.PERMISSION_DENIED();
+        }
+        List<Device> rows = request.ids.stream().map(accessible::get).collect(Collectors.toList());
+        return Response.OK((Object) SimInventoryCsv.render(rows));
+    }
+
     // =================================================================================================================
     @ApiOperation(
             value = "Get the device info by number",

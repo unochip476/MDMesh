@@ -64,6 +64,7 @@ public class AuditRuleSpellingTest {
         sample(ResourceAuditInfo.LOGIN, "POST", "/rest/public/auth/login");
         sample(ResourceAuditInfo.JWT_LOGIN, "POST", "/rest/public/jwt/login");
         sample(ResourceAuditInfo.UPDATE_DEVICE, "PUT", "/rest/private/devices");
+        sample(ResourceAuditInfo.EXPORT_SIM_INVENTORY, "POST", "/rest/private/devices/exportSimInventory");
         sample(ResourceAuditInfo.REMOVE_DEVICE, "DELETE", "/rest/private/devices/1");
         sample(ResourceAuditInfo.UPDATE_CONFIG, "PUT", "/rest/private/configurations");
         sample(ResourceAuditInfo.COPY_CONFIG, "PUT", "/rest/private/configurations/copy");
