@@ -253,19 +253,19 @@
     "defaultMessage": "SIM removed or deactivated"
   },
   "devices.simExport.all": {
-    "defaultMessage": "Export SIM inventory (CSV)"
+    "defaultMessage": "Export device identifiers (CSV)"
   },
   "devices.simExport.capped": {
     "defaultMessage": "Narrow the search or select devices to export."
   },
   "devices.simExport.failed": {
-    "defaultMessage": "SIM inventory export failed"
+    "defaultMessage": "Device identifiers export failed"
   },
   "devices.simExport.help": {
-    "defaultMessage": "Export last reported ICCIDs. Import identifiers as text in spreadsheets."
+    "defaultMessage": "Export device serials, reported IMEIs and ICCIDs. Import identifiers as text in spreadsheets."
   },
   "devices.simExport.selected": {
-    "defaultMessage": "Export selected SIMs (CSV)"
+    "defaultMessage": "Export selected devices (CSV)"
   },
   "enroll.config.noServerDefault": {
     "defaultMessage": "No server default"

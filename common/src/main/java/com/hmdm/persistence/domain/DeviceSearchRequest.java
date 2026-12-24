@@ -28,9 +28,10 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.io.Serializable;
 import java.util.Date;
+import java.util.List;
 
 @ApiModel(description = "A request for searching the devices")
-@JsonIgnoreProperties(value = {"customerId", "userId"}, ignoreUnknown = true)
+@JsonIgnoreProperties(value = {"customerId", "userId", "inventoryIdentityIds"}, ignoreUnknown = true)
 public class DeviceSearchRequest implements Serializable {
 
     private static final long serialVersionUID = -8435796711101758494L;
@@ -148,6 +149,18 @@ public class DeviceSearchRequest implements Serializable {
      */
     @ApiModelProperty("Flag of fast searching by device number")
     private boolean fastSearch;
+
+    /** Internal export-only selection. Never accepted from the public search API. */
+    @ApiModelProperty(hidden = true)
+    private List<Integer> inventoryIdentityIds;
+
+    public List<Integer> getInventoryIdentityIds() {
+        return inventoryIdentityIds;
+    }
+
+    public void setInventoryIdentityIds(List<Integer> inventoryIdentityIds) {
+        this.inventoryIdentityIds = inventoryIdentityIds;
+    }
 
     public DeviceSearchRequest() {
     }

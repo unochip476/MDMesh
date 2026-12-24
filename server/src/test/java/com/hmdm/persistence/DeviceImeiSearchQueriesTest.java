@@ -556,6 +556,36 @@ public class DeviceImeiSearchQueriesTest {
         matches(fast, visible);
     }
     @Test
+    public void inventorySerialProjectionIsScopedAndToleratesMalformedTelemetry() throws Exception {
+        int c = customer(), other = customer(), admin = user(c, true);
+        int selected = device(c, "serial-selected-" + c, null, null);
+        int unselected = device(c, "serial-unselected-" + c, null, null);
+        int invalid = device(c, "serial-invalid-" + c, null, null);
+        int foreign = device(other, "serial-foreign-" + c, null, null);
+        stateBeforeUpgrade(selected, "{\"identity\":{\"serial\":\"REPORTED-SERIAL\"}}");
+        stateBeforeUpgrade(unselected, "{\"identity\":{\"serial\":\"UNSELECTED\"}}");
+        stateBeforeUpgrade(invalid, "{invalid");
+        stateBeforeUpgrade(foreign, "{\"identity\":{\"serial\":\"FOREIGN\"}}");
+
+        DeviceMapper mapper = injector.getInstance(DeviceMapper.class);
+        DeviceSearchRequest r = request(c, admin, null);
+        assertNull(listed(c, selected).getReportedSerial());
+
+        r.setInventoryIdentityIds(Arrays.asList(selected, invalid, foreign));
+        List<Device> rows = mapper.getAllDevices(r);
+        assertEquals(3, rows.size());
+        for (Device row : rows) {
+            assertTrue(row.getId() != foreign);
+            if (row.getId() == selected) {
+                assertEquals("REPORTED-SERIAL", row.getReportedSerial());
+            } else {
+                assertNull(row.getReportedSerial());
+            }
+        }
+        assertEquals(3L, (long) mapper.countAllDevices(r));
+    }
+
+    @Test
     public void confirmedSimTransitionsAreStoredOnceInTheExistingDeviceTimeline() throws Exception {
         int c = customer();
         String number = "sim-history-" + c;

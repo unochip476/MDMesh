@@ -65,6 +65,8 @@
         <result property="fastSearch" column="fastSearch"/>
         <result property="hardwareId" column="hardwareid"/>
         <result property="reportedImeis" column="reportedImeis" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+        <result property="reportedSerial" column="inventoryIdentityTelemetry"
+                typeHandler="com.hmdm.persistence.TelemetrySerialTypeHandler"/>
         <result property="reportedIccids" column="reportedIccids" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
 
         <collection property="groups" ofType="com.hmdm.rest.json.LookupItem">
@@ -289,6 +291,13 @@
                devices.infojson ->> 'serial' AS serial,
                devices.custom1, devices.custom2, devices.custom3, devices.oldNumber, devices.fastSearch,
                devices.hardwareid, deviceState.reportedImeis, deviceState.reportedIccids,
+               <if test="inventoryIdentityIds != null and !inventoryIdentityIds.isEmpty()">
+                   CASE WHEN devices.id IN
+                   <foreach collection="inventoryIdentityIds" item="identityId" open="(" separator="," close=")">
+                       #{identityId}
+                   </foreach>
+                   THEN deviceState.telemetry ELSE NULL END AS inventoryIdentityTelemetry,
+               </if>
                groups.id AS groupId, groups.name AS groupName,
                configurations.name as configName,
                applications.pkg AS launcherPkg,

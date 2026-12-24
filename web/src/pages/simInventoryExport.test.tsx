@@ -24,7 +24,7 @@ describe('SIM inventory export', () => {
     renderInConsole(<AppRoutes />, { path: '/devices' });
     await main().findByText('Reception');
     fireEvent.click(main().getByRole('checkbox', { name: 'Select TEST-1' }));
-    const button = main().getByRole('button', { name: 'Export selected SIMs (CSV)' });
+    const button = main().getByRole('button', { name: 'Export selected devices (CSV)' });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
     await waitFor(() => expect(fetch.mock.calls.some(([path, init]) =>
@@ -38,7 +38,7 @@ describe('SIM inventory export', () => {
     const fetch = setup(1001);
     renderInConsole(<AppRoutes />, { path: '/devices' });
     await main().findByText('Office');
-    const button = main().getByRole('button', { name: 'Export SIM inventory (CSV)' });
+    const button = main().getByRole('button', { name: 'Export device identifiers (CSV)' });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(button);
     expect(fetch.mock.calls.some(([path]) => String(path).endsWith('/devices/exportSimInventory'))).toBe(false);

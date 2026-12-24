@@ -116,6 +116,18 @@ public class Device implements CustomerData, Serializable {
     @JsonIgnore
     private String[] reportedIccids;
 
+    /** Serial read from current agent telemetry for the SIM inventory export only. */
+    @JsonIgnore
+    private String reportedSerial;
+
+    public String getReportedSerial() {
+        return reportedSerial;
+    }
+
+    public void setReportedSerial(String reportedSerial) {
+        this.reportedSerial = reportedSerial;
+    }
+
     public Device() {
     }
 

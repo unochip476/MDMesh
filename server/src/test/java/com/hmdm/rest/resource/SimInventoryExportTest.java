@@ -4,9 +4,11 @@
 package com.hmdm.rest.resource;
 
 import com.google.inject.Guice;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.persistence.domain.DeviceSearchRequest;
+import com.hmdm.rest.json.LookupItem;
 import com.hmdm.rest.json.PaginatedData;
 import com.hmdm.rest.json.Response;
 import com.hmdm.security.SecurityContext;
@@ -40,12 +42,17 @@ public class SimInventoryExportTest {
         allowed.setId(1);
         allowed.setNumber("visible");
         allowed.setReportedIccids(new String[]{ICCID_1, ICCID_2});
+        allowed.setSerial("LEGACY");
+        allowed.setReportedSerial("TEST-SERIAL");
+        allowed.setReportedImeis(new String[]{"359881234567890", "359889876543210", "359881234567890"});
+        allowed.setGroups(Collections.singletonList(new LookupItem(7, "Fleet")));
         DeviceDAO dao = new DeviceDAO(null, null, Guice.createInjector(), null, 3) {
             @Override
             public PaginatedData<Device> getAllDevices(DeviceSearchRequest request) {
                 reads++;
                 assertEquals("%search%", request.getValue());
                 assertEquals(1000, request.getPageSize());
+                assertFalse(request.getInventoryIdentityIds().isEmpty());
                 return new PaginatedData<>(Collections.singletonList(allowed), 1);
             }
         };
@@ -64,8 +71,11 @@ public class SimInventoryExportTest {
         Response response = resource().exportSimInventory(request(1));
         assertEquals(Response.ResponseStatus.OK, response.getStatus());
         String csv = (String) response.getData();
-        assertTrue(csv.contains("\"" + ICCID_1 + "\""));
-        assertTrue(csv.contains("\"" + ICCID_2 + "\""));
+        String prefix = "\"visible\",\"\",\"\",\"Fleet\",\"TEST-SERIAL\","
+                + "\"359881234567890; 359889876543210\",";
+        assertEquals("device_number,description,configuration,groups,serial,imeis,iccid,last_seen_utc", csv.split("\r\n")[0]);
+        assertEquals(prefix + "\"" + ICCID_1 + "\",\"\"", csv.split("\r\n")[1]);
+        assertEquals(prefix + "\"" + ICCID_2 + "\",\"\"", csv.split("\r\n")[2]);
         assertEquals(3, csv.split("\r\n").length);
     }
 
@@ -93,9 +103,32 @@ public class SimInventoryExportTest {
     public void missingSimReportIsNotAClaimOfRemoval() {
         Device device = new Device();
         device.setNumber("unknown");
-        assertEquals("device_number,description,configuration,groups,serial,iccid,last_seen_utc\r\n"
-                + "\"unknown\",\"\",\"\",\"\",\"\",\"\",\"\"\r\n",
+        assertEquals("device_number,description,configuration,groups,serial,imeis,iccid,last_seen_utc\r\n"
+                + "\"unknown\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"\r\n",
                 SimInventoryCsv.render(Collections.singletonList(device)));
+    }
+
+    @Test
+    public void fallsBackToLegacySerialAndKeepsUnknownReportedImeisEmpty() {
+        Device device = new Device();
+        device.setNumber("legacy");
+        device.setSerial("LEGACY-SERIAL");
+        device.setImei("123456789012345");
+        assertTrue(SimInventoryCsv.render(Collections.singletonList(device))
+                .contains("\"legacy\",\"\",\"\",\"\",\"LEGACY-SERIAL\",\"\",\"\",\"\"\r\n"));
+    }
+
+    @Test
+    public void internalExportProjectionIsNotAvailableToPublicJson() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        DeviceSearchRequest search = json.readValue("{\"inventoryIdentityIds\":[1]}", DeviceSearchRequest.class);
+        assertNull(search.getInventoryIdentityIds());
+        search.setInventoryIdentityIds(Collections.singletonList(1));
+        assertFalse(json.writeValueAsString(search).contains("inventoryIdentityIds"));
+        Device device = new Device();
+        device.setReportedSerial("internal");
+        assertFalse(json.readTree(json.writeValueAsString(device)).has("reportedSerial"));
+        assertNull(json.readValue("{\"reportedSerial\":\"internal\"}", Device.class).getReportedSerial());
     }
 
     @Test

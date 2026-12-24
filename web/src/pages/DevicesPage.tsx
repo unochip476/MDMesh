@@ -496,7 +496,7 @@ export function DevicesPage() {
       const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'sim-inventory.csv';
+      link.download = 'device-identifiers.csv';
       document.body.appendChild(link);
       try {
         link.click();
@@ -505,7 +505,7 @@ export function DevicesPage() {
         URL.revokeObjectURL(url);
       }
     } catch (e) {
-      toast.push('err', intl.formatMessage({ id: 'devices.simExport.failed', defaultMessage: 'SIM inventory export failed' }), errText(e));
+      toast.push('err', intl.formatMessage({ id: 'devices.simExport.failed', defaultMessage: 'Device identifiers export failed' }), errText(e));
     } finally {
       setExporting(false);
     }
@@ -960,12 +960,12 @@ export function DevicesPage() {
               disabled={!exportReady || exporting}
               title={exportCapped
                 ? intl.formatMessage({ id: 'devices.simExport.capped', defaultMessage: 'Narrow the search or select devices to export.' })
-                : intl.formatMessage({ id: 'devices.simExport.help', defaultMessage: 'Export last reported ICCIDs. Import identifiers as text in spreadsheets.' })}
+                : intl.formatMessage({ id: 'devices.simExport.help', defaultMessage: 'Export device serials, reported IMEIs and ICCIDs. Import identifiers as text in spreadsheets.' })}
               onClick={() => void downloadSimInventory()}
             >
               {selectionActive
-                ? intl.formatMessage({ id: 'devices.simExport.selected', defaultMessage: 'Export selected SIMs (CSV)' })
-                : intl.formatMessage({ id: 'devices.simExport.all', defaultMessage: 'Export SIM inventory (CSV)' })}
+                ? intl.formatMessage({ id: 'devices.simExport.selected', defaultMessage: 'Export selected devices (CSV)' })
+                : intl.formatMessage({ id: 'devices.simExport.all', defaultMessage: 'Export device identifiers (CSV)' })}
             </Button>
             {canEdit ? (
               <ButtonLink to={paths.enroll} variant="primary" size="lg" icon={<IconPlus />}>

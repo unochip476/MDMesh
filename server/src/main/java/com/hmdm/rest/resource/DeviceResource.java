@@ -197,6 +197,7 @@ public class DeviceResource {
         DeviceSearchRequest search = new DeviceSearchRequest();
         search.setValue(request.value == null ? "" : request.value);
         search.setPageSize(1000);
+        search.setInventoryIdentityIds(request.ids);
         Map<Integer, Device> accessible = new HashMap<>();
         for (Device device : deviceDAO.getAllDevices(search).getItems()) {
             accessible.put(device.getId(), device);
