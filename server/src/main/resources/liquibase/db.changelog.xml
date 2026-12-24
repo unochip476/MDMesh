@@ -3500,4 +3500,16 @@
         <rollback>ALTER TABLE device_state DROP COLUMN reportedIccids;</rollback>
     </changeSet>
 
+    <changeSet id="26.12.24-deviceState-simHistory" author="unochip476" context="common">
+        <comment>Confirmed active ICCID set and pending observation; never infer a baseline from legacy telemetry.</comment>
+        <sql>ALTER TABLE device_state ADD COLUMN simBaseline TEXT;
+            ALTER TABLE device_state ADD COLUMN simCandidate TEXT;
+            ALTER TABLE device_state ADD COLUMN simCandidateAt BIGINT;
+            ALTER TABLE device_state ADD COLUMN simObservedAt BIGINT;</sql>
+        <rollback>ALTER TABLE device_state DROP COLUMN simObservedAt;
+            ALTER TABLE device_state DROP COLUMN simCandidateAt;
+            ALTER TABLE device_state DROP COLUMN simCandidate;
+            ALTER TABLE device_state DROP COLUMN simBaseline;</rollback>
+    </changeSet>
+
 </databaseChangeLog>

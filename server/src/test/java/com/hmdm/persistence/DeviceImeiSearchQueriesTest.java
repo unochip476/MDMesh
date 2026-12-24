@@ -555,4 +555,45 @@ public class DeviceImeiSearchQueriesTest {
         fast.setValue(visibleNumber);
         matches(fast, visible);
     }
+    @Test
+    public void confirmedSimTransitionsAreStoredOnceInTheExistingDeviceTimeline() throws Exception {
+        int c = customer();
+        String number = "sim-history-" + c;
+        String other = number + "-other";
+        device(c, number, null, null);
+        device(c, other, null, null);
+        String a = "0012345678901234567", b = "0098765432101234567";
+        AgentCommandDAO dao = injector.getInstance(AgentCommandDAO.class);
+        // No baseline is inferred from old telemetry.
+        simCheckIn(number, 1000L, "{}", a);
+        assertTrue(dao.listEvents(number, 0, 100).isEmpty());
+
+        observe(dao, number, a, 2000L);
+        observe(dao, number, "", 3000L);
+        observe(dao, number, null, 34000L); // incomplete evidence cancels the tentative removal
+        observe(dao, number, "", 35000L);
+        assertEquals(1, dao.listEvents(number, 0, 100).size());
+        observe(dao, number, "", 65000L);
+        observe(dao, number, "", 66000L);
+        dao.observeSimInventory(number, a, 65000L); // stale request cannot change history
+        observe(dao, number, b, 67000L);
+        observe(dao, number, b, 97000L);
+        observe(dao, number, a, 98000L);
+        observe(dao, number, a, 128000L);
+        List<com.hmdm.persistence.domain.DeviceEvent> events = dao.listEvents(number, 0, 100);
+        assertEquals(4, events.size());
+        assertEquals("simChanged", events.get(0).getType());
+        assertEquals("simAdded", events.get(1).getType());
+        assertEquals("simRemoved", events.get(2).getType());
+        assertEquals("simInventoryBaseline", events.get(3).getType());
+        assertTrue(events.get(0).getDetail().contains(a));
+        assertTrue(events.get(0).getDetail().contains(b));
+        assertTrue(dao.listEvents(other, 0, 100).isEmpty());
+    }
+
+    private static void observe(AgentCommandDAO dao, String number, String value, long at) {
+        simCheckIn(number, at, "{}");
+        dao.observeSimInventory(number, value, at);
+    }
+
 }

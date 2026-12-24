@@ -454,6 +454,12 @@ public class AgentResource {
             row.setReportedIccids(reportedIccids(tel));
             row.setUpdatedAt(System.currentTimeMillis());
             unlessRefused(deviceNumber, "state", () -> commandDAO.upsertState(row));
+            // No evidence from a legacy or incomplete snapshot: do not infer disappearance.
+            if (telJson != null && tel.path("identity").has("simInventoryComplete")) {
+                String observation = completeSimObservation(tel);
+                unlessRefused(deviceNumber, "simInventory",
+                        () -> commandDAO.observeSimInventory(deviceNumber, observation, row.getUpdatedAt()));
+            }
             // Mirror the Android version into the device row (infojson) so the device LIST — which
             // reads infojson->>'androidVersion', not the state table — shows it.
             if (androidRelease != null && !androidRelease.isEmpty()) {
@@ -662,7 +668,8 @@ public class AgentResource {
         String firstInvalid = null;
         for (int i = 0; i < events.size(); i++) {
             AgentTelemetryEvent e = events.get(i);
-            if (e == null || e.getType() == null || !EVENT_TYPE.matcher(e.getType()).matches()) {
+            if (e == null || e.getType() == null || !EVENT_TYPE.matcher(e.getType()).matches()
+                    || com.hmdm.persistence.domain.SimInventoryHistory.isServerEvent(e.getType())) {
                 if (invalid++ == 0) {
                     firstInvalid = e == null ? null : e.getType();
                 }
@@ -953,6 +960,33 @@ public class AgentResource {
     /** ICCIDs this check-in reports for SIM search; do not log the identifiers. */
     static String[] reportedIccids(JsonNode tel) {
         return reportedIdentifiers(tel, "iccid", REPORTED_ICCID, MAX_REPORTED_ICCIDS);
+    }
+
+    /** Canonical complete active ICCID set. Null means no reliable evidence; "" is a confirmed empty report.
+     * Reject inconsistent, malformed or oversized sets rather than silently dropping identifiers. */
+    static String completeSimObservation(JsonNode tel) {
+        if (tel == null) return null;
+        JsonNode identity = tel.path("identity");
+        JsonNode marker = identity.path("simInventoryComplete");
+        if (!marker.isBoolean() || !marker.booleanValue()) return null;
+        JsonNode ids = identity.path("iccid");
+        JsonNode subscriptions = identity.path("simSubscriptions");
+        java.util.Set<String> values = completeIccids(ids, false);
+        java.util.Set<String> fromSubscriptions = completeIccids(subscriptions, true);
+        return values != null && values.equals(fromSubscriptions) ? String.join(",", values) : null;
+    }
+
+    private static java.util.Set<String> completeIccids(JsonNode array, boolean subscriptions) {
+        java.util.Set<String> values = new java.util.TreeSet<>();
+        // Kotlin serialization omits empty default lists.
+        if (array.isMissingNode()) return values;
+        if (!array.isArray() || array.size() > MAX_REPORTED_ICCIDS) return null;
+        for (JsonNode node : array) {
+            JsonNode id = subscriptions ? node.path("iccid") : node;
+            if (!id.isTextual() || !REPORTED_ICCID.matcher(id.textValue()).matches()) return null;
+            values.add(id.textValue());
+        }
+        return values;
     }
 
     private static String[] reportedIdentifiers(JsonNode tel, String field, Pattern pattern, int limit) {

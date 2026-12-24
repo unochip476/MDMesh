@@ -10,6 +10,7 @@ import com.hmdm.persistence.domain.AgentCommand;
 import com.hmdm.persistence.domain.DeviceEvent;
 import com.hmdm.persistence.domain.DeviceState;
 import com.hmdm.persistence.domain.DeviceSyncRow;
+import com.hmdm.persistence.domain.SimInventoryHistory;
 import com.hmdm.persistence.mapper.AgentCommandMapper;
 import com.hmdm.persistence.mapper.AgentDeviceMapper;
 import com.hmdm.persistence.mapper.DeviceEventMapper;
@@ -182,6 +183,25 @@ public class AgentCommandDAO {
     /** Upsert the latest device-state snapshot. */
     public void upsertState(DeviceState state) {
         DeviceGoneException.guard(state.getDeviceNumber(), () -> stateMapper.upsert(state));
+    }
+
+    /** Record the confirmed SIM set and its timeline event together. Lock device first, just as kiosk
+     * writes do, so a concurrent device deletion cannot invert the lock order. */
+    @Transactional
+    public void observeSimInventory(String deviceNumber, String observation, long at) {
+        if (deviceMapper.lockDeviceKeyShare(deviceNumber) == null) {
+            throw new DeviceGoneException(deviceNumber, null);
+        }
+        SimInventoryHistory history = stateMapper.lockSimHistory(deviceNumber, at);
+        if (history == null || (history.getObservedAt() != null && at <= history.getObservedAt())) {
+            return;
+        }
+        String previous = history.getBaseline();
+        String type = history.observe(observation, at);
+        stateMapper.updateSimHistory(deviceNumber, history);
+        if (type != null) {
+            insertEvent(deviceNumber, type, at, SimInventoryHistory.detail(previous, observation));
+        }
     }
 
     /** Current device-state snapshot, or null if none reported yet. */
