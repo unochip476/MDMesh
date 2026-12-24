@@ -1,10 +1,14 @@
 package com.mdmesh.core.telemetry
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import com.mdmesh.proto.SimSubscriptionInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,25 +23,12 @@ class SimIccidCollector @Inject constructor(
 ) : SimInventorySource {
     @SuppressLint("MissingPermission", "HardwareIds")
     @Suppress("DEPRECATION")
-    override fun collect(): List<com.mdmesh.proto.SimSubscriptionInfo> =
-        collectRecords().map {
-            com.mdmesh.proto.SimSubscriptionInfo(
-                iccid = it.iccid,
-                slotIndex = it.slotIndex,
-                subscriptionId = it.subscriptionId,
-                embedded = it.embedded,
-                carrierName = it.carrierName,
-            )
-        }
-
-    @SuppressLint("MissingPermission", "HardwareIds")
-    @Suppress("DEPRECATION")
-    private fun collectRecords(): List<SimIdentity> {
+    override fun collect(): SimInventoryObservation {
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE)
             as? TelephonyManager
         val subscriptions = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE)
             as? SubscriptionManager
-        if (tm == null || subscriptions == null) return emptyList()
+        if (tm == null || subscriptions == null) return SimInventoryObservation()
 
         val active = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -45,8 +36,8 @@ class SimIccidCollector @Inject constructor(
             } else {
                 subscriptions.activeSubscriptionInfoList
             }
-        }.getOrNull().orEmpty()
-        val records = active.mapNotNull { sub ->
+        }.getOrNull()
+        val records = active?.map { sub ->
             val fromTm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 runCatching {
                     tm.createForSubscriptionId(sub.subscriptionId).simSerialNumber
@@ -62,6 +53,31 @@ class SimIccidCollector @Inject constructor(
                 runCatching { sub.carrierName?.toString() }.getOrNull(),
             )
         }
-        return SimIdentityMapper.unique(records)
+        val absentSlots = runCatching { authoritativeAbsentSlots(tm) }.getOrNull()
+        val subscriptionsInfo = SimIdentityMapper.unique(records.orEmpty().filterNotNull()).map {
+            SimSubscriptionInfo(
+                iccid = it.iccid,
+                slotIndex = it.slotIndex,
+                subscriptionId = it.subscriptionId,
+                embedded = it.embedded,
+                carrierName = it.carrierName,
+            )
+        }
+        return SimInventoryObservation(subscriptionsInfo, SimIdentityMapper.isComplete(records, absentSlots))
+    }
+
+    /** Null means absence is not trustworthy. On older Android, keep best-effort inventory only. */
+    @SuppressLint("MissingPermission")
+    private fun authoritativeAbsentSlots(tm: TelephonyManager): List<Boolean>? {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val allowed = dpm?.isDeviceOwnerApp(context.packageName) == true &&
+            context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val count = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && allowed) tm.activeModemCount else 0
+        return count.takeIf { it > 0 }?.let {
+            // The slot-indexed API was introduced before Android 11.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                List(it) { slot -> tm.getSimState(slot) == TelephonyManager.SIM_STATE_ABSENT }
+            } else null
+        }
     }
 }

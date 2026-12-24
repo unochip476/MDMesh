@@ -38,13 +38,16 @@ class IdentityCollector @Inject constructor(
         val serial = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Build.getSerial() else @Suppress("DEPRECATION") Build.SERIAL
         }.getOrNull()?.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
-        val sims = runCatching { simInventorySource.collect() }.getOrDefault(emptyList())
+        val simInventory = runCatching { simInventorySource.collect() }
+            .getOrDefault(SimInventoryObservation())
+        val sims = simInventory.subscriptions
         return IdentityInfo(
             serial = serial,
             imei = imei.distinct(),
             imsi = emptyList(), // IMSI/subscriberId restricted; left empty unless a privileged path is added
             iccid = sims.mapNotNull { it.iccid }.distinct(),
             simSubscriptions = sims,
+            simInventoryComplete = simInventory.complete,
             phoneNumber = phones.distinct(),
         )
     }
