@@ -9,6 +9,7 @@ and subscription-scoped TelephonyManager.
 - SIM slot and subscription ID
 - Physical SIM / eSIM identification
 - Carrier name
+- Per-subscription voice service state, cellular data registration and roaming
 - Explicit completeness marker for comparing active SIM inventories (Android 11+,
   Device Owner with phone-state permission and all logical slots accounted for).
 - Independent console extension
@@ -17,6 +18,15 @@ and subscription-scoped TelephonyManager.
 ## Limitations
 
 - Collection depends on Android permissions and OEM behavior.
+- Service status is a last-check-in snapshot for active subscriptions. Voice
+  state uses Android's ServiceState API (Android 8+); cellular packet registration
+  uses WWAN registration info (Android 11+). Data registration does not imply
+  internet connectivity. Missing service information is unknown, not no service.
+- No new permissions or location data are collected for service status. On
+  Android 13+ the location-free service-state request is used. Devices that deny
+  the read keep reporting the SIM identity with unknown service status.
+- Roaming is the Android-reported indicator, not a billing or data roaming policy.
+  A deactivated subscription may not be listed at all.
 - Inactive eSIM profiles are not enumerated.
 - A failed or partial read is not proof of removal. A complete observation is
   evidence about active subscriptions, not proof of physical insertion or removal.

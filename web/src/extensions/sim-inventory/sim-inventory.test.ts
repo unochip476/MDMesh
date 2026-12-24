@@ -83,4 +83,29 @@ describe('SIM inventory extension', () => {
     expect(result[0].label).toContain('Unknown carrier');
     expect(result[0].value).toContain('Unavailable');
   });
+  it('distinguishes voice service, cellular data registration and roaming per SIM', () => {
+    const result = rows([
+      { slotIndex: 0, service: { voiceState: 'emergencyOnly', dataRegistered: false } },
+      { slotIndex: 1, service: { voiceState: 'outOfService', dataRegistered: true, roaming: true } },
+    ]);
+    expect(result).toHaveLength(4);
+    expect(result[1].label).toBe('Slot 1 · Service');
+    expect(result[1].value).toBe('Voice: Emergency calls only · Data: Not registered · Roaming: Unknown');
+    expect(result[3].label).toBe('Slot 2 · Service');
+    expect(result[3].value).toBe('Voice: No voice service · Data: Registered · Roaming: Yes');
+  });
+
+  it('reports radio off without inventing data or roaming information', () => {
+    const result = rows([{ service: { voiceState: 'powerOff' } }]);
+    expect(result[1].value).toBe('Voice: Radio off · Data: Unknown · Roaming: Unknown');
+  });
+
+  it('keeps unavailable and legacy service information distinct', () => {
+    expect(rows([{}])).toHaveLength(1);
+    expect(rows([{ service: null }])).toHaveLength(1);
+    expect(rows([{ service: [] }])).toHaveLength(1);
+    expect(rows([{ service: {} }])[1].value).toBe('Voice: Unknown · Data: Unknown · Roaming: Unknown');
+    expect(rows([{ service: { voiceState: 'future', dataRegistered: 'false' } }])[1].value)
+      .toBe('Voice: Unknown · Data: Unknown · Roaming: Unknown');
+  });
 });

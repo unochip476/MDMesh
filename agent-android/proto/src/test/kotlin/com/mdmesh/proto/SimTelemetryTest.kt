@@ -114,4 +114,21 @@ class SimTelemetryTest {
         }
         assertNull(ProtocolJson.json.decodeFromString(IdentityInfo.serializer(), "{}").simInventoryComplete)
     }
+    @Test
+    fun `service metadata round trips with unknown and false kept distinct`() {
+        val states = listOf(
+            null,
+            SimServiceInfo(),
+            SimServiceInfo(voiceState = "emergencyOnly", dataRegistered = false),
+            SimServiceInfo(voiceState = "outOfService", dataRegistered = true, roaming = true),
+            SimServiceInfo(voiceState = "inService", dataRegistered = true, roaming = false),
+        )
+        for (service in states) {
+            val item = SimSubscriptionInfo(iccid = iccid, service = service)
+            val json = ProtocolJson.json.encodeToString(SimSubscriptionInfo.serializer(), item)
+            assertEquals(item, ProtocolJson.json.decodeFromString(SimSubscriptionInfo.serializer(), json))
+            assertEquals(service != null, json.contains("\"service\""))
+        }
+        assertNull(ProtocolJson.json.decodeFromString(SimSubscriptionInfo.serializer(), "{}").service)
+    }
 }
