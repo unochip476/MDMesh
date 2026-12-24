@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":proto"))
     implementation(libs.hilt.android)
+    implementation(libs.kotlinx.coroutines.android)
     ksp(libs.hilt.compiler)
     testImplementation(libs.junit)
 }

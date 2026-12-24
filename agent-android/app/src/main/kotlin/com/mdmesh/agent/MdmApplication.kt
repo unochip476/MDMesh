@@ -13,6 +13,7 @@ import com.mdmesh.core.kiosk.SetupQuiet
 import com.mdmesh.core.sync.CheckInWorker
 import com.mdmesh.core.sync.KioskGuardWorker
 import com.mdmesh.kiosk.OverlayAccess
+import com.mdmesh.siminventory.SimInventoryMonitor
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -30,6 +31,7 @@ class MdmApplication : Application(), Configuration.Provider {
     @Inject lateinit var userSetup: AndroidUserSetup
     @Inject lateinit var setupQuiet: SetupQuiet
     @Inject lateinit var kioskGuard: KioskGuard
+    @Inject lateinit var simInventoryMonitor: SimInventoryMonitor
     @Inject @AgentScope lateinit var scope: CoroutineScope
 
     override val workManagerConfiguration: Configuration
@@ -41,6 +43,7 @@ class MdmApplication : Application(), Configuration.Provider {
         super.onCreate()
         CheckInWorker.schedule(this)   // periodic reconcile (WorkManager floor)
         CheckInWorker.scheduleOnProcessStart(this) // prompt check-in on every cold start (install, reboot, kill)
+        simInventoryMonitor.start()
         WakeKeepAlive.schedule(this)   // doze-proof reconcile heartbeat
         // Overlay access is read again once per process, and whenever a kiosk app's changes (KioskGuard).
         OverlayAccess(this).watch { pkg -> if (kioskGuard.overlayAccessChanged(pkg)) KioskGuardWorker.schedule(this) }
