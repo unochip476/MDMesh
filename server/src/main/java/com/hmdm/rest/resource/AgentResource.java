@@ -104,6 +104,9 @@ public class AgentResource {
      */
     private static final int MAX_REPORTED_IMEIS = 4;
     private static final Pattern REPORTED_IMEI = Pattern.compile("[!-~]{1,32}");
+
+    private static final int MAX_SIM_HISTORY_ICCIDS = 16;
+    private static final Pattern SIM_HISTORY_ICCID = Pattern.compile("[0-9]{18,22}");
     // Each result is one UPDATE. Current agents send at most 1000 per check-in; the rest of a backlog follows on the
     // next ones. Past this count the server stops and reports how many it took (resultsAccepted), so the agent
     // resends the remainder rather than losing it. Older agents that send everything at once never get near it.
@@ -450,6 +453,12 @@ public class AgentResource {
             row.setReportedImeis(reportedImeis(tel));
             row.setUpdatedAt(System.currentTimeMillis());
             unlessRefused(deviceNumber, "state", () -> commandDAO.upsertState(row));
+            // No evidence from a legacy or incomplete snapshot: do not infer disappearance.
+            if (telJson != null && tel.path("identity").has("simInventoryComplete")) {
+                String observation = completeSimObservation(tel);
+                unlessRefused(deviceNumber, "simInventory",
+                        () -> commandDAO.observeSimInventory(deviceNumber, observation, row.getUpdatedAt()));
+            }
             // Mirror the Android version into the device row (infojson) so the device LIST — which
             // reads infojson->>'androidVersion', not the state table — shows it.
             if (androidRelease != null && !androidRelease.isEmpty()) {
@@ -663,7 +672,8 @@ public class AgentResource {
         String firstInvalid = null;
         for (int i = 0; i < events.size(); i++) {
             AgentTelemetryEvent e = events.get(i);
-            if (e == null || e.getType() == null || !EVENT_TYPE.matcher(e.getType()).matches()) {
+            if (e == null || e.getType() == null || !EVENT_TYPE.matcher(e.getType()).matches()
+                    || com.hmdm.persistence.domain.SimInventoryHistory.isServerEvent(e.getType())) {
                 if (invalid++ == 0) {
                     firstInvalid = e == null ? null : e.getType();
                 }
@@ -985,6 +995,33 @@ public class AgentResource {
             }
         }
         return found.isEmpty() ? null : found.toArray(new String[0]);
+    }
+
+    /** Canonical complete active ICCID set. Null means no reliable evidence; "" is a confirmed empty report.
+     * Reject inconsistent, malformed or oversized sets rather than silently dropping identifiers. */
+    static String completeSimObservation(JsonNode tel) {
+        if (tel == null) return null;
+        JsonNode identity = tel.path("identity");
+        JsonNode marker = identity.path("simInventoryComplete");
+        if (!marker.isBoolean() || !marker.booleanValue()) return null;
+        JsonNode ids = identity.path("iccid");
+        JsonNode subscriptions = identity.path("simSubscriptions");
+        java.util.Set<String> values = completeIccids(ids, false);
+        java.util.Set<String> fromSubscriptions = completeIccids(subscriptions, true);
+        return values != null && values.equals(fromSubscriptions) ? String.join(",", values) : null;
+    }
+
+    private static java.util.Set<String> completeIccids(JsonNode array, boolean subscriptions) {
+        java.util.Set<String> values = new java.util.TreeSet<>();
+        // Kotlin serialization omits empty default lists.
+        if (array.isMissingNode()) return values;
+        if (!array.isArray() || array.size() > MAX_SIM_HISTORY_ICCIDS) return null;
+        for (JsonNode node : array) {
+            JsonNode id = subscriptions ? node.path("iccid") : node;
+            if (!id.isTextual() || !SIM_HISTORY_ICCID.matcher(id.textValue()).matches()) return null;
+            values.add(id.textValue());
+        }
+        return values;
     }
 
     /** Pull dynamic.location out of the telemetry JSON and append it to the device's trail. */

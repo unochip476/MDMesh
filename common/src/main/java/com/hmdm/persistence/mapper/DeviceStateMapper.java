@@ -1,6 +1,7 @@
 package com.hmdm.persistence.mapper;
 
 import com.hmdm.persistence.domain.DeviceState;
+import com.hmdm.persistence.domain.SimInventoryHistory;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -45,6 +46,17 @@ public interface DeviceStateMapper {
     @Select({"SELECT deviceNumber, battery, charging, locked, kioskActive, androidRelease, lastBootAt, updatedAt, agentVersion, powerMode, telemetry, telemetryAt, appliedConfigRevision, appliedConfigAt, configAgentVersion, appsRevision, kioskGeneration, kioskReturnGeneration " +
             "FROM device_state WHERE deviceNumber = #{deviceNumber}"})
     DeviceState findByDeviceNumber(@Param("deviceNumber") String deviceNumber);
+
+    /** Only the latest persisted check-in can advance the confirmed SIM history. */
+    @Select({"SELECT simBaseline AS baseline, simCandidate AS candidate, simCandidateAt AS candidateAt, " +
+            "COALESCE(simObservedAt, 0) AS observedAt FROM device_state WHERE deviceNumber = #{deviceNumber} " +
+            "AND updatedAt = #{at} AND telemetryAt = #{at} FOR UPDATE"})
+    SimInventoryHistory lockSimHistory(@Param("deviceNumber") String deviceNumber, @Param("at") long at);
+
+    @Update({"UPDATE device_state SET simBaseline = #{history.baseline}, simCandidate = #{history.candidate}, " +
+            "simCandidateAt = #{history.candidateAt}, simObservedAt = #{history.observedAt} " +
+            "WHERE deviceNumber = #{deviceNumber}"})
+    void updateSimHistory(@Param("deviceNumber") String deviceNumber, @Param("history") SimInventoryHistory history);
 
     /** Advance the server-owned kiosk order, invalidate earlier local-return evidence, stamp it on the command. */
     @Update({"WITH g AS (INSERT INTO device_state (deviceNumber, updatedAt, kioskGeneration) " +

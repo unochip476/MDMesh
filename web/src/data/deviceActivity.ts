@@ -113,6 +113,10 @@ export const EVENT_LABELS: Record<string, string> = {
 
 /** Labels written as messages: new events start here, and the ones above move over as the console is translated. */
 export const eventLabelMessages: Record<string, MessageDescriptor> = defineMessages({
+  simInventoryBaseline: { id: 'devices.event.simInventoryBaseline', defaultMessage: 'SIM inventory recorded' },
+  simAdded: { id: 'devices.event.simAdded', defaultMessage: 'SIM added' },
+  simRemoved: { id: 'devices.event.simRemoved', defaultMessage: 'SIM removed or deactivated' },
+  simChanged: { id: 'devices.event.simChanged', defaultMessage: 'SIM inventory changed' },
   appsNotHidden: { id: 'devices.event.appsNotHidden', defaultMessage: 'Apps not hidden at enrollment' },
   launchersUnhidden: { id: 'devices.event.launchersUnhidden', defaultMessage: 'Hidden launchers shown again' },
 });
@@ -140,6 +144,10 @@ export const EVENT_VERBS: Record<string, string> = {
   storageRecovered: 'recovered damaged storage',
   configReapplyFailed: 'failed to re-apply its configuration',
   eventsDropped: 'dropped events it could not send',
+  simInventoryBaseline: 'reported its initial SIM inventory',
+  simAdded: 'reported a SIM addition',
+  simRemoved: 'reported a SIM no longer active',
+  simChanged: 'reported a SIM inventory change',
   appsNotHidden: 'kept apps its enrollment QR asked it to hide',
   launchersUnhidden: 'showed launchers its enrollment QR hid again, as no other was left',
 };
