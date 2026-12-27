@@ -102,4 +102,16 @@ class SimTelemetryTest {
 
         assertEquals(listOf(iccid), result.iccid)
     }
+    @Test
+    fun `complete empty inventory is distinguishable from unavailable inventory`() {
+        for (complete in listOf(true, false, null)) {
+            val identity = IdentityInfo(simInventoryComplete = complete)
+            val json = ProtocolJson.json.encodeToString(IdentityInfo.serializer(), identity)
+            val decoded = ProtocolJson.json.decodeFromString(IdentityInfo.serializer(), json)
+            assertEquals(complete, decoded.simInventoryComplete)
+            assertTrue(decoded.simSubscriptions.isEmpty())
+            assertEquals(complete != null, json.contains("simInventoryComplete"))
+        }
+        assertNull(ProtocolJson.json.decodeFromString(IdentityInfo.serializer(), "{}").simInventoryComplete)
+    }
 }

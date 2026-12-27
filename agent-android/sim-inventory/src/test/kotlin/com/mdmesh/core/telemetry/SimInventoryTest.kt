@@ -137,4 +137,27 @@ class SimInventoryTest {
             SimIdentityMapper.unique(listOf(first, duplicate))
         )
     }
+    @Test
+    fun `complete observation accounts for all logical slots`() {
+        val first = SimIdentityMapper.create(iccidA, 0, 10, false, null)
+        val second = SimIdentityMapper.create(iccidB, 1, 11, false, null)
+        assertEquals(true, SimIdentityMapper.isComplete(listOf(first, second), listOf(false, false)))
+        assertEquals(true, SimIdentityMapper.isComplete(listOf(first), listOf(false, true)))
+        assertEquals(true, SimIdentityMapper.isComplete(emptyList(), listOf(true, true)))
+    }
+
+    @Test
+    fun `missing or contradictory evidence is not a removal`() {
+        val first = SimIdentityMapper.create(iccidA, 0, 10, false, null)
+        val unreadable = SimIdentityMapper.create(null, 1, 11, false, null)
+        assertEquals(false, SimIdentityMapper.isComplete(null, listOf(true, true)))
+        assertEquals(false, SimIdentityMapper.isComplete(emptyList(), null))
+        assertEquals(false, SimIdentityMapper.isComplete(emptyList(), emptyList()))
+        assertEquals(false, SimIdentityMapper.isComplete(emptyList(), listOf(false, true)))
+        assertEquals(false, SimIdentityMapper.isComplete(listOf(first), listOf(false, false)))
+        assertEquals(false, SimIdentityMapper.isComplete(listOf(first, unreadable), listOf(false, false)))
+        assertEquals(false, SimIdentityMapper.isComplete(listOf(first), listOf(true, true)))
+        val conflicting = first!!.copy(iccid = iccidB)
+        assertEquals(false, SimIdentityMapper.isComplete(listOf(first, conflicting), listOf(false, true)))
+    }
 }

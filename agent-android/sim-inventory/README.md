@@ -9,6 +9,7 @@ and subscription-scoped TelephonyManager.
 - SIM slot and subscription ID
 - Physical SIM / eSIM identification
 - Carrier name
+- Explicit completeness marker for comparing active SIM inventories.
 - Native device-details SIM inventory rail group
 - No database migration or enrollment changes
 
@@ -16,6 +17,8 @@ and subscription-scoped TelephonyManager.
 
 - Collection depends on Android permissions and OEM behavior.
 - Inactive eSIM profiles are not enumerated.
+- A failed or partial read is not proof of SIM removal.
+- Complete observations describe active subscriptions, not physical insertion or removal.
 - Subscription IDs are not persistent identifiers.
 - SIM slot indexes do not establish an IMEI association.
 - ICCIDs must not be logged or published as real test data.

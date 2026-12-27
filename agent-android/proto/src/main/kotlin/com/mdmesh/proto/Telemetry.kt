@@ -40,6 +40,8 @@ data class IdentityInfo(
     val phoneNumber: List<String> = emptyList(),
     /** Active subscriptions only; no IMEI-slot linkage guarantee. */
     val simSubscriptions: List<SimSubscriptionInfo> = emptyList(),
+    /** True only for a complete active ICCID observation; null means a legacy agent. */
+    val simInventoryComplete: Boolean? = null,
 )
 
 @Serializable
