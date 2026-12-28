@@ -2,6 +2,7 @@ package com.mdmesh.core.telemetry
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,6 +13,11 @@ import com.mdmesh.proto.SimSubscriptionInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+
+internal data class SimInventoryObservation(
+    val subscriptions: List<SimSubscriptionInfo> = emptyList(),
+    val complete: Boolean = false,
+)
 
 /**
  * Best-effort snapshot of ACTIVE SIM subscriptions with slot and carrier metadata.
@@ -25,6 +31,8 @@ class SimIccidCollector internal constructor(
     private val readCompleteSubscriptions: (SubscriptionManager) -> List<SubscriptionInfo>?,
     private val readActiveSubscriptions: (SubscriptionManager) -> List<SubscriptionInfo>?,
     private val readSimSerialNumber: (TelephonyManager, Int) -> String?,
+    private val readAbsentSlots: (TelephonyManager) -> List<Boolean>? =
+        { tm -> authoritativeAbsentSlots(context, tm) },
 ) {
     @Inject
     @SuppressLint("MissingPermission", "HardwareIds")
@@ -45,7 +53,36 @@ class SimIccidCollector internal constructor(
     )
 
     fun collect(): List<SimSubscriptionInfo> =
-        collectRecords().map {
+        collectObservation().subscriptions
+
+    internal fun collectObservation(): SimInventoryObservation {
+        if (!hasTelephonyFeature() || !hasReadPhoneStatePermission()) {
+            return SimInventoryObservation()
+        }
+        val tm = runCatching {
+            context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        }.getOrNull()
+        val subscriptions = runCatching {
+            context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+        }.getOrNull()
+        return if (tm == null || subscriptions == null) {
+            SimInventoryObservation()
+        } else {
+            observe(tm, subscriptions)
+        }
+    }
+
+    private fun observe(
+        tm: TelephonyManager,
+        subscriptions: SubscriptionManager,
+    ): SimInventoryObservation {
+        val active = activeSubscriptions(subscriptions)
+        val records = active.records.map { sub -> mapSubscription(tm, sub) }
+        val complete = active.authoritative && SimIdentityMapper.isComplete(
+            records,
+            runCatching { readAbsentSlots(tm) }.getOrNull(),
+        )
+        val sims = SimIdentityMapper.unique(records.filterNotNull()).map {
             SimSubscriptionInfo(
                 iccid = it.iccid,
                 slotIndex = it.slotIndex,
@@ -54,23 +91,7 @@ class SimIccidCollector internal constructor(
                 carrierName = it.carrierName,
             )
         }
-
-    private fun collectRecords(): List<SimIdentity> {
-        if (!hasTelephonyFeature() || !hasReadPhoneStatePermission()) return emptyList()
-        val tm = runCatching {
-            context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-        }.getOrNull()
-        val subscriptions = runCatching {
-            context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-        }.getOrNull()
-        return if (tm == null || subscriptions == null) {
-            emptyList()
-        } else {
-            val records = activeSubscriptions(subscriptions).mapNotNull { sub ->
-                mapSubscription(tm, sub)
-            }
-            SimIdentityMapper.unique(records)
-        }
+        return SimInventoryObservation(sims, complete)
     }
 
     private fun hasTelephonyFeature(): Boolean {
@@ -88,16 +109,25 @@ class SimIccidCollector internal constructor(
                 PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
 
-    private fun activeSubscriptions(subscriptions: SubscriptionManager): List<SubscriptionInfo> {
+    private data class ActiveRead(
+        val records: List<SubscriptionInfo>,
+        val authoritative: Boolean,
+    )
+
+    private fun activeSubscriptions(subscriptions: SubscriptionManager): ActiveRead {
         val complete = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { readCompleteSubscriptions(subscriptions) }.getOrNull()
         } else {
             null
         }
         return if (!complete.isNullOrEmpty()) {
-            complete
+            ActiveRead(complete, true)
         } else {
-            runCatching { readActiveSubscriptions(subscriptions) }.getOrNull().orEmpty()
+            val fallback = runCatching { readActiveSubscriptions(subscriptions) }.getOrNull()
+            ActiveRead(
+                fallback.orEmpty(),
+                complete != null && fallback != null && fallback.isEmpty(),
+            )
         }
     }
 
@@ -122,5 +152,27 @@ class SimIccidCollector internal constructor(
             embedded = embedded,
             carrierName = runCatching { sub.carrierName?.toString() }.getOrNull(),
         )
+    }
+}
+
+/** Only a Device Owner on Android 11+ can confirm absence across logical slots. */
+@SuppressLint("MissingPermission")
+private fun authoritativeAbsentSlots(
+    context: Context,
+    tm: TelephonyManager,
+): List<Boolean>? {
+    val dpm = context.getSystemService(DevicePolicyManager::class.java)
+    val allowed = dpm?.isDeviceOwnerApp(context.packageName) == true &&
+        context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+        PackageManager.PERMISSION_GRANTED
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && allowed) {
+        val count = tm.activeModemCount
+        if (count > 0) {
+            List(count) { slot -> tm.getSimState(slot) == TelephonyManager.SIM_STATE_ABSENT }
+        } else {
+            null
+        }
+    } else {
+        null
     }
 }

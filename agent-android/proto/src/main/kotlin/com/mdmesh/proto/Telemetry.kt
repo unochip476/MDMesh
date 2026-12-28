@@ -42,6 +42,8 @@ data class IdentityInfo(
     val simSubscriptions: List<SimSubscriptionInfo> = emptyList(),
     /** Factory/hardware Wi-Fi MAC via DevicePolicyManager.getWifiMacAddress (lowercase colon-separated). */
     val wifiMac: String? = null,
+    /** True only when the active SIM observation accounts for all logical slots. */
+    val simInventoryComplete: Boolean? = null,
 )
 
 @Serializable

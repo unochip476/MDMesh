@@ -332,7 +332,7 @@ function telemetryGroups(
     top,
     waitsForSetup,
   };
-  const used = new Set<string>(['identity.simSubscriptions']);
+  const used = new Set<string>(['identity.simSubscriptions', 'identity.simInventoryComplete']);
   const out: Array<{ title: string; items: KeyValueItem[] }> = [];
   for (const g of GROUPS) {
     const items: KeyValueItem[] = [];

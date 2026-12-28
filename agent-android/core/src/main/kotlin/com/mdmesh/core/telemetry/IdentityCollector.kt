@@ -40,7 +40,9 @@ class IdentityCollector @Inject constructor(
         val serial = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Build.getSerial() else @Suppress("DEPRECATION") Build.SERIAL
         }.getOrNull()?.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
-        val sims = runCatching { simIccidCollector.collect() }.getOrDefault(emptyList())
+        val observation = runCatching { simIccidCollector.collectObservation() }
+            .getOrDefault(SimInventoryObservation())
+        val sims = observation.subscriptions
         val wifiMac = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                 handle.dpm.isDeviceOwnerApp(context.packageName)
@@ -57,6 +59,7 @@ class IdentityCollector @Inject constructor(
             iccid = sims.mapNotNull { it.iccid }.distinct(),
             phoneNumber = phones.distinct(),
             simSubscriptions = sims,
+            simInventoryComplete = observation.complete,
             wifiMac = wifiMac,
         )
     }

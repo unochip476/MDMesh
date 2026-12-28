@@ -31,6 +31,23 @@ internal object SimIdentityMapper {
         }
     }
 
+    /**
+     * A failed list query, an unreadable ICCID or an unaccounted-for non-absent logical slot
+     * is incomplete evidence. Do not equate any of these with a SIM removal.
+     */
+    fun isComplete(records: List<SimIdentity?>?, absentSlots: List<Boolean>?): Boolean {
+        if (records == null || absentSlots.isNullOrEmpty()) return false
+        val valid = records.all { it?.iccid != null && it.slotIndex != null && it.slotIndex in absentSlots.indices }
+        val accountedFor = absentSlots.indices.all { slot ->
+            val reported = records.any { it?.slotIndex == slot }
+            if (reported) !absentSlots[slot] else absentSlots[slot]
+        }
+        val identities = records.filterNotNull()
+        val dedupConsistent = identities.mapNotNull { it.iccid }.toSet() ==
+            unique(identities).mapNotNull { it.iccid }.toSet()
+        return valid && accountedFor && dedupConsistent
+    }
+
     fun unique(records: Iterable<SimIdentity>): List<SimIdentity> =
         records
             .distinctBy {

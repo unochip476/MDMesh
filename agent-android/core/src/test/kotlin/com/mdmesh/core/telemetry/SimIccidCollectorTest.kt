@@ -206,6 +206,35 @@ class SimIccidCollectorTest {
         assertEquals("Carrier B", identity.simSubscriptions[1].carrierName)
     }
 
+    @Test
+    fun `only authoritative subscriptions with accounted slots are complete`() {
+        val context = app()
+        grantTelephonyAndPermission(context)
+        val sub = subInfo(SUB_A, 0, ICCID_A, "Carrier")
+
+        fun observe(
+            complete: List<SubscriptionInfo>?,
+            fallback: List<SubscriptionInfo>?,
+            absentSlots: List<Boolean>,
+        ) = SimIccidCollector(
+            context = context,
+            readCompleteSubscriptions = { complete },
+            readActiveSubscriptions = { fallback },
+            readSimSerialNumber = { _, _ -> ICCID_A },
+            readAbsentSlots = { absentSlots },
+        ).collectObservation()
+
+        assertEquals(true, observe(listOf(sub), null, listOf(false, true)).complete)
+        assertEquals(true, observe(emptyList(), emptyList(), listOf(true, true)).complete)
+        assertEquals(false, observe(null, emptyList(), listOf(true, true)).complete)
+        assertEquals(false, observe(emptyList(), null, listOf(true, true)).complete)
+        assertEquals(false, observe(listOf(sub), null, listOf(false, false)).complete)
+
+        val fallback = observe(null, listOf(sub), listOf(false, true))
+        assertEquals(false, fallback.complete)
+        assertEquals(ICCID_A, fallback.subscriptions.single().iccid)
+    }
+
     private companion object {
         const val SUB_A = 10
         const val SUB_B = 20

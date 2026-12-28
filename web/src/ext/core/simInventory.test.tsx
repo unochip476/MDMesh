@@ -122,7 +122,7 @@ describe('SIM inventory in the Telemetry tab', () => {
         loaded
         telemetry={{
           hardware: { model: 'TC52' },
-          identity: { serial: 'SN-1', simSubscriptions: [] },
+          identity: { serial: 'SN-1', simSubscriptions: [], simInventoryComplete: true },
         }}
       />,
     );
