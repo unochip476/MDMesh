@@ -25,6 +25,8 @@ public class DeviceState implements Serializable {
     private String[] reportedImeis;
     /** The ICCIDs last reported in identity.iccid, kept apart for device search. */
     private String[] reportedIccids;
+    /** Hardware serial last reported in identity.serial. */
+    private String reportedSerial;
     private String appliedConfigRevision;
     private Long appliedConfigAt;
     /** Server-owned sequence for kiosk-changing commands queued for this device. */
@@ -71,6 +73,8 @@ public class DeviceState implements Serializable {
     public void setReportedImeis(String[] v) { this.reportedImeis = v; }
     public String[] getReportedIccids() { return reportedIccids; }
     public void setReportedIccids(String[] v) { this.reportedIccids = v; }
+    public String getReportedSerial() { return reportedSerial; }
+    public void setReportedSerial(String v) { this.reportedSerial = v; }
     public String getAppliedConfigRevision() { return appliedConfigRevision; }
     public void setAppliedConfigRevision(String v) { this.appliedConfigRevision = v; }
     public Long getAppliedConfigAt() { return appliedConfigAt; }

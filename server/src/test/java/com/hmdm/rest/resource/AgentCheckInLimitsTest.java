@@ -1009,4 +1009,31 @@ public class AgentCheckInLimitsTest {
         tel.putObject("identity").put("iccid", "0012345678901234567");
         assertNull(AgentResource.reportedIccids(tel));
     }
+
+    @Test
+    public void reportedSerialRejectsUnavailableAndMalformedIdentifiers() {
+        ObjectNode tel = JsonNodeFactory.instance.objectNode();
+        ObjectNode identity = tel.putObject("identity");
+
+        assertNull(AgentResource.reportedSerial(null));
+        assertNull(AgentResource.reportedSerial(tel));
+
+        identity.put("serial", "  SN0012345  ");
+        assertEquals("SN0012345", AgentResource.reportedSerial(tel));
+
+        identity.put("serial", "unknown");
+        assertNull(AgentResource.reportedSerial(tel));
+
+        identity.put("serial", "   ");
+        assertNull(AgentResource.reportedSerial(tel));
+
+        identity.put("serial", 123456);
+        assertNull(AgentResource.reportedSerial(tel));
+
+        identity.put("serial", "SN001\0");
+        assertNull(AgentResource.reportedSerial(tel));
+
+        identity.put("serial", String.join("", Collections.nCopies(129, "A")));
+        assertNull(AgentResource.reportedSerial(tel));
+    }
 }

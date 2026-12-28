@@ -59,6 +59,7 @@ public class DeviceImeiSearchQueriesTest {
 
     private static final String CHANGESET = "26.11.23-deviceState-reportedImeis";
     private static final String ICCID_CHANGESET = "26.12.19-deviceState-reportedIccids";
+    private static final String SERIAL_CHANGESET = "26.12.28-deviceState-reportedSerial";
     private static final String TELEMETRY_AT_CHANGESET = "26.12.08-deviceState-telemetryAt";
 
     private static String schema;
@@ -115,13 +116,14 @@ public class DeviceImeiSearchQueriesTest {
      */
     private static void reportedBeforeTheUpgrade(String url) throws Exception {
         sql("ALTER TABLE " + schema + ".device_state DROP COLUMN reportedImeis, DROP COLUMN telemetryAt,"
-                        + " DROP COLUMN reportedIccids",
+                        + " DROP COLUMN reportedIccids, DROP COLUMN reportedSerial",
                 "DELETE FROM " + schema + ".databasechangelog WHERE id IN ('" + CHANGESET + "', '"
-                        + TELEMETRY_AT_CHANGESET + "', '" + ICCID_CHANGESET + "')");
+                        + TELEMETRY_AT_CHANGESET + "', '" + ICCID_CHANGESET + "', '" + SERIAL_CHANGESET + "')");
         upgradeCustomer = customer();
         offline = device(upgradeCustomer, "offline-" + upgradeCustomer, null, null);
         stateBeforeUpgrade(offline, "{\"identity\":{\"imei\":[\"868681234567890\",\"868689876543210\"],"
-                + "\"iccid\":[\"0012345678901234567\",\"0098765432101234567\"]},"
+                + "\"iccid\":[\"0012345678901234567\",\"0098765432101234567\"],"
+                + "\"serial\":\"  SERIAL-OFFLINE-001  \"},"
                 + "\"dynamic\":{\"wifi\":{\"ssid\":\"lobby\"}}}");
         messy = device(upgradeCustomer, "messy-" + upgradeCustomer, null, null);
         stateBeforeUpgrade(messy, "{\"identity\":{\"imei\":[\"868680000000001\",42,null,\"\",\"with space\","
@@ -635,5 +637,37 @@ public class DeviceImeiSearchQueriesTest {
         matches(fast);
         fast.setValue(visibleNumber);
         matches(fast, visible);
+    }
+
+    @Test
+    public void hardwareSerialIsBackfilledAndSearchable() throws Exception {
+        assertEquals("SERIAL-OFFLINE-001", listed(upgradeCustomer, offline).getSerial());
+        matches(request(upgradeCustomer, user(upgradeCustomer, true), "OFFLINE-001"), offline);
+        assertNull(listed(upgradeCustomer, silent).getSerial());
+        for (int id : unreadableIds) {
+            assertNull(listed(upgradeCustomer, id).getSerial());
+        }
+    }
+
+    @Test
+    public void hardwareSerialTakesPrecedenceOverLegacySerial() throws Exception {
+        int c = customer();
+        String number = "serial-device-" + c;
+        int id = device(c, number, null, null);
+
+        sql("UPDATE " + schema + ".devices SET infojson = '{\"serial\":\"LEGACY-SN\"}' WHERE id = " + id);
+        assertEquals("LEGACY-SN", listed(c, id).getSerial());
+
+        DeviceState row = new DeviceState();
+        row.setDeviceNumber(number);
+        row.setUpdatedAt(1000L);
+        row.setTelemetry("{\"identity\":{\"serial\":\"HARDWARE-SN\"}}");
+        row.setReportedSerial("HARDWARE-SN");
+
+        injector.getInstance(DeviceStateMapper.class).upsert(row);
+        assertEquals("HARDWARE-SN", listed(c, id).getSerial());
+
+        checkIn(number, 2000L, null);
+        assertEquals("HARDWARE-SN", listed(c, id).getSerial());
     }
 }

@@ -3523,4 +3523,43 @@
         <rollback>ALTER TABLE device_state DROP COLUMN reportedIccids;</rollback>
     </changeSet>
 
+
+    <changeSet id="26.12.28-deviceState-reportedSerial" author="unochip476" context="common">
+        <comment>Column,new: device_state#reportedSerial. Hardware serial reported by the current agent, including
+            backfill from existing telemetry for devices that have not checked in since the update.</comment>
+        <sql splitStatements="false"><![CDATA[
+            ALTER TABLE device_state ADD COLUMN reportedSerial TEXT;
+
+            CREATE FUNCTION pg_temp.mdm_reported_serial(snapshot TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$
+            DECLARE
+                serial JSONB;
+                value TEXT;
+            BEGIN
+                serial := snapshot::jsonb #> '{identity,serial}';
+                IF jsonb_typeof(serial) IS DISTINCT FROM 'string' THEN
+                    RETURN NULL;
+                END IF;
+                value := serial #>> '{}';
+                IF (value COLLATE "C") !~ '^[ -~]{1,128}$' THEN
+                    RETURN NULL;
+                END IF;
+                value := BTRIM(value);
+                IF value = '' OR LOWER(value) = 'unknown' THEN
+                    RETURN NULL;
+                END IF;
+                RETURN value;
+            EXCEPTION WHEN data_exception OR program_limit_exceeded THEN
+                RETURN NULL;
+            END;
+            $$;
+
+            UPDATE device_state
+            SET reportedSerial = pg_temp.mdm_reported_serial(telemetry)
+            WHERE telemetry LIKE '%"serial"%';
+
+            DROP FUNCTION pg_temp.mdm_reported_serial(TEXT);
+        ]]></sql>
+        <rollback>ALTER TABLE device_state DROP COLUMN reportedSerial;</rollback>
+    </changeSet>
+
 </databaseChangeLog>

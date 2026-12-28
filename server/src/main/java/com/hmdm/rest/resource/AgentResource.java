@@ -106,6 +106,7 @@ public class AgentResource {
     private static final int MAX_REPORTED_IMEIS = 4;
     private static final Pattern REPORTED_IMEI = Pattern.compile("[!-~]{1,32}");
 
+    private static final Pattern REPORTED_SERIAL = Pattern.compile("[ -~]{1,128}");
     private static final int MAX_SIM_HISTORY_ICCIDS = 16;
     private static final Pattern SIM_HISTORY_ICCID = Pattern.compile("[0-9]{18,22}");
     // Each result is one UPDATE. Current agents send at most 1000 per check-in; the rest of a backlog follows on the
@@ -455,6 +456,7 @@ public class AgentResource {
             JsonNode rawTel = request.getTelemetry();
             row.setReportedImeis(reportedImeis(rawTel));
             row.setReportedIccids(reportedIccids(rawTel));
+            row.setReportedSerial(reportedSerial(rawTel));
             boolean explicitSimEvidence = rawTel != null
                     && rawTel.path("identity").has("simInventoryComplete");
             String rawSimObservation = explicitSimEvidence ? completeSimObservation(rawTel) : null;
@@ -1000,6 +1002,17 @@ public class AgentResource {
      */
     static String[] reportedImeis(JsonNode tel) {
         return reportedIdentifiers(tel, "imei", REPORTED_IMEI, MAX_REPORTED_IMEIS);
+    }
+
+    /** Hardware serial for the fleet list; do not log the identifier. */
+    static String reportedSerial(JsonNode tel) {
+        if (tel == null) return null;
+        JsonNode serial = tel.path("identity").path("serial");
+        if (!serial.isTextual()) return null;
+        String value = serial.textValue();
+        if (!REPORTED_SERIAL.matcher(value).matches()) return null;
+        value = value.trim();
+        return value.isEmpty() || "unknown".equalsIgnoreCase(value) ? null : value;
     }
 
     /** ICCIDs this check-in reports for SIM search; do not log the identifiers. */

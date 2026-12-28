@@ -14,12 +14,12 @@ import org.apache.ibatis.annotations.Update;
 public interface DeviceStateMapper {
 
     @Insert({"INSERT INTO device_state " +
-            "(deviceNumber, battery, charging, locked, kioskActive, androidRelease, lastBootAt, updatedAt, agentVersion, powerMode, telemetry, telemetryAt, reportedImeis, reportedIccids, appliedConfigRevision, appliedConfigAt) " +
+            "(deviceNumber, battery, charging, locked, kioskActive, androidRelease, lastBootAt, updatedAt, agentVersion, powerMode, telemetry, telemetryAt, reportedImeis, reportedIccids, reportedSerial, appliedConfigRevision, appliedConfigAt) " +
             "VALUES (#{deviceNumber}, #{battery}, #{charging}, #{locked}, #{kioskActive}, " +
             "#{androidRelease}, #{lastBootAt}, #{updatedAt}, #{agentVersion}, #{powerMode}, #{telemetry}, " +
             "CASE WHEN CAST(#{telemetry} AS TEXT) IS NULL THEN NULL ELSE CAST(#{updatedAt} AS BIGINT) END, " +
             "#{reportedImeis,jdbcType=ARRAY,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}, " +
-            "#{reportedIccids,jdbcType=ARRAY,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}, #{appliedConfigRevision}, #{appliedConfigAt}) " +
+            "#{reportedIccids,jdbcType=ARRAY,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}, #{reportedSerial,jdbcType=VARCHAR}, #{appliedConfigRevision}, #{appliedConfigAt}) " +
             "ON CONFLICT (deviceNumber) DO UPDATE SET " +
             "battery = EXCLUDED.battery, charging = EXCLUDED.charging, locked = EXCLUDED.locked, " +
             "kioskActive = EXCLUDED.kioskActive, androidRelease = EXCLUDED.androidRelease, " +
@@ -39,6 +39,8 @@ public interface DeviceStateMapper {
             "                     THEN device_state.reportedImeis ELSE EXCLUDED.reportedImeis END, " +
             "reportedIccids = CASE WHEN EXCLUDED.telemetry IS NULL AND EXCLUDED.reportedIccids IS NULL " +
             "                      THEN device_state.reportedIccids ELSE EXCLUDED.reportedIccids END, " +
+            "reportedSerial = CASE WHEN EXCLUDED.telemetry IS NULL AND EXCLUDED.reportedSerial IS NULL " +
+            "                      THEN device_state.reportedSerial ELSE EXCLUDED.reportedSerial END, " +
             // Keep the last known applied revision when a check-in omits it (state without config info).
             "appliedConfigRevision = COALESCE(EXCLUDED.appliedConfigRevision, device_state.appliedConfigRevision), " +
             "appliedConfigAt = CASE WHEN EXCLUDED.appliedConfigRevision IS NULL THEN device_state.appliedConfigAt " +
