@@ -34,6 +34,7 @@ export const DEVICES_CSV_HEADERS = [
   'custom1',
   'custom2',
   'custom3',
+  'iccid',
 ] as const;
 
 function isoTimestamp(ts: number | null | undefined): string {
@@ -78,6 +79,7 @@ export function devicesCsv(devices: readonly DeviceCsvRow[], { configurations, s
       d.custom1 ?? '',
       d.custom2 ?? '',
       d.custom3 ?? '',
+      [...new Set((d.reportedIccids ?? []).map((v) => v.trim()).filter(Boolean))].join('; '),
     ]),
   );
 }

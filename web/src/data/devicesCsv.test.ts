@@ -7,7 +7,7 @@ const CONFIGS = {
 };
 
 describe('devicesCsv', () => {
-  it('exports all 20 columns in exact order, including agentVersion, multi-IMEI join, and ISO-8601 UTC timestamps', () => {
+  it('exports all 21 columns in exact order, including agentVersion, multi-IMEI join, and ISO-8601 UTC timestamps', () => {
     const enrollTime = Date.UTC(2026, 0, 15, 8, 30, 0);
     const lastUpdate = Date.UTC(2026, 11, 20, 14, 45, 30);
     const wipedAt = Date.UTC(2026, 11, 21, 9, 0, 0);
@@ -21,6 +21,7 @@ describe('devicesCsv', () => {
       agentVersion: '0.7.0',
       serial: 'SN12345',
       reportedImeis: ['351111111111111', '352222222222222'],
+      reportedIccids: ['0012345678901234567', '0098765432101234567'],
       imei: '350000000000000',
       phone: '+15550100',
       publicIp: '198.51.100.7',
@@ -41,7 +42,7 @@ describe('devicesCsv', () => {
     expect(lines[lines.length - 1]).toBe('');
     expect(lines[0]).toBe(DEVICES_CSV_HEADERS.join(','));
     expect(lines[0]).toBe(
-      'number,description,status,configuration,androidVersion,agentVersion,serial,imei,phone,publicIp,kioskMode,mdmMode,enrolledAt,lastSeenAt,wipedAt,lostAt,hardwareId,custom1,custom2,custom3',
+      'number,description,status,configuration,androidVersion,agentVersion,serial,imei,phone,publicIp,kioskMode,mdmMode,enrolledAt,lastSeenAt,wipedAt,lostAt,hardwareId,custom1,custom2,custom3,iccid',
     );
     expect(lines[1]).toBe(
       [
@@ -65,6 +66,7 @@ describe('devicesCsv', () => {
         'Bay 4',
         'Shift A',
         '"Notes, with comma"',
+        '0012345678901234567; 0098765432101234567',
       ].join(','),
     );
   });
@@ -104,8 +106,39 @@ describe('devicesCsv', () => {
       },
     ];
     const lines = devicesCsv(rows, { configurations: CONFIGS, statusOf: () => 'offline' }).split('\r\n');
-    expect(lines[1]).toBe('D-9,,offline,,,,,,,,,,,,,,,,,');
-    expect(lines[2]).toBe('D-10,,offline,,,,,,,,,,,,,,,,,');
+    expect(lines[1]).toBe('D-9,,offline,,,,,,,,,,,,,,,,,,');
+    expect(lines[2]).toBe('D-10,,offline,,,,,,,,,,,,,,,,,,');
+  });
+
+  it('preserves ICCIDs as strings, deduplicates them and leaves unavailable values empty', () => {
+    const rows: DeviceCsvRow[] = [
+      {
+        id: 1,
+        number: 'D-1',
+        reportedIccids: [
+          '0012345678901234567',
+          '0098765432101234567',
+          '0012345678901234567',
+        ],
+      },
+      { id: 2, number: 'D-2', reportedIccids: [] },
+      { id: 3, number: 'D-3' },
+      { id: 4, number: 'D-4', reportedIccids: ['  '] },
+    ];
+
+    const lines = devicesCsv(rows, {
+      configurations: {},
+      statusOf: () => 'offline',
+    }).split('\r\n');
+
+    const index = DEVICES_CSV_HEADERS.indexOf('iccid');
+
+    expect(lines.slice(1, 5).map((line) => line.split(',')[index])).toEqual([
+      '0012345678901234567; 0098765432101234567',
+      '',
+      '',
+      '',
+    ]);
   });
 
   it('neutralizes formula injection in device and configuration fields', () => {
@@ -142,6 +175,7 @@ describe('devicesCsv', () => {
         "'@SUM(A1)",
         "'\ttab",
         `"'\rcr"`,
+        '',
       ].join(','),
     );
   });

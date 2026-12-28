@@ -21,6 +21,7 @@ const DEVICES: DeviceView[] = [
     androidVersion: '14',
     agentVersion: '0.7.0',
     reportedImeis: ['351111111111111', '352222222222222'],
+    reportedIccids: ['0012345678901234567', '0098765432101234567'],
   },
   {
     id: 2,
@@ -98,8 +99,10 @@ describe('DevicesPage fleet CSV export', () => {
     expect(filename).toMatch(/^mdmesh-devices-\d{4}-\d{2}-\d{2}\.csv$/);
     const lines = content.split('\r\n');
     expect(lines[0]).toContain('agentVersion');
+    expect(lines[0].split(',')).toContain('iccid');
     expect(lines[1]).toContain('WH-1');
     expect(lines[1]).toContain('351111111111111; 352222222222222');
+    expect(lines[1]).toContain('0012345678901234567; 0098765432101234567');
     expect(lines[2]).toContain('WH-2');
     expect(screen.queryByText(/Partial CSV exported/)).toBeNull();
 
