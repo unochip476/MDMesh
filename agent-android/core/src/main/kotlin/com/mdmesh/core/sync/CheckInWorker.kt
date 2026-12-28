@@ -54,6 +54,8 @@ class CheckInWorker @AssistedInject constructor(
         private const val TAG = "CheckInWorker"
         private const val UNIQUE_NAME = "mdm-checkin"
         private const val NOW_NAME = "$UNIQUE_NAME-now"
+        private const val SIM_NAME = "$UNIQUE_NAME-sim"
+        private const val SIM_CONFIRM_DELAY_SECONDS = 35L
         private const val LEGACY_START_NAME = "$UNIQUE_NAME-start"
         private const val INTERVAL_MINUTES = 15L
 
@@ -160,8 +162,27 @@ class CheckInWorker @AssistedInject constructor(
             if (!waiting) scheduleAfterCurrent(context)
         }
 
-        /** A one-time check-in that waits for a network; shared by [scheduleNow] and [scheduleAfterCurrent]. */
-        private fun immediateRequest() = OneTimeWorkRequestBuilder<CheckInWorker>()
+        /**
+         * A SIM change needs two fresh observations. Keep this chain separate from ordinary
+         * immediate work so the confirmation delay cannot hold up an unrelated check-in.
+         * Called off the main thread. Never cancel an in-flight check-in.
+         */
+        @Synchronized
+        fun scheduleSimObservation(context: Context) {
+            val manager = WorkManager.getInstance(context)
+            val waiting = manager.getWorkInfosForUniqueWork(SIM_NAME).get()
+                .count { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+            // Two pending observations will both read the current state; no need to append more.
+            if (waiting < 2) {
+                manager.beginUniqueWork(SIM_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, immediateRequest())
+                    .then(immediateRequest(SIM_CONFIRM_DELAY_SECONDS))
+                    .enqueue().result.get()
+            }
+        }
+
+        /** A one-time check-in that waits for a network. */
+        private fun immediateRequest(delaySeconds: Long = 0) = OneTimeWorkRequestBuilder<CheckInWorker>()
+            .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)

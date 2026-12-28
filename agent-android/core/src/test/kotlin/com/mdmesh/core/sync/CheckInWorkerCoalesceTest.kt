@@ -32,4 +32,14 @@ class CheckInWorkerCoalesceTest {
         val now = WorkManager.getInstance(context).getWorkInfosForUniqueWork("mdm-checkin-now").get()
         assertEquals(1, now.size)
     }
+    @Test fun `SIM changes queue one pair independently of ordinary check-ins`() {
+        repeat(5) { CheckInWorker.scheduleSimObservation(context) }
+        CheckInWorker.scheduleNow(context)
+
+        val manager = WorkManager.getInstance(context)
+        val sim = manager.getWorkInfosForUniqueWork("mdm-checkin-sim").get()
+        val now = manager.getWorkInfosForUniqueWork("mdm-checkin-now").get()
+        assertEquals(2, sim.size)
+        assertEquals(1, now.size)
+    }
 }
