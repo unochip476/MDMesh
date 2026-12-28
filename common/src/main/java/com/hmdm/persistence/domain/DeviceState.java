@@ -23,6 +23,8 @@ public class DeviceState implements Serializable {
      * After an oversized snapshot they are its IMEIs, newer than the kept {@link #telemetry}.
      */
     private String[] reportedImeis;
+    /** The ICCIDs last reported in identity.iccid, kept apart for device search. */
+    private String[] reportedIccids;
     private String appliedConfigRevision;
     private Long appliedConfigAt;
     /** Server-owned sequence for kiosk-changing commands queued for this device. */
@@ -67,6 +69,8 @@ public class DeviceState implements Serializable {
     public void setTelemetry(String v) { this.telemetry = v; }
     public String[] getReportedImeis() { return reportedImeis; }
     public void setReportedImeis(String[] v) { this.reportedImeis = v; }
+    public String[] getReportedIccids() { return reportedIccids; }
+    public void setReportedIccids(String[] v) { this.reportedIccids = v; }
     public String getAppliedConfigRevision() { return appliedConfigRevision; }
     public void setAppliedConfigRevision(String v) { this.appliedConfigRevision = v; }
     public Long getAppliedConfigAt() { return appliedConfigAt; }

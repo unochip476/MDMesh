@@ -454,6 +454,7 @@ public class AgentResource {
             // Extract IMEIs from the raw telemetry before NUL stripping (an IMEI with NUL is invalid, not repaired).
             JsonNode rawTel = request.getTelemetry();
             row.setReportedImeis(reportedImeis(rawTel));
+            row.setReportedIccids(reportedIccids(rawTel));
             boolean explicitSimEvidence = rawTel != null
                     && rawTel.path("identity").has("simInventoryComplete");
             String rawSimObservation = explicitSimEvidence ? completeSimObservation(rawTel) : null;
@@ -998,15 +999,24 @@ public class AgentResource {
      * telemetry as sent, so a device whose snapshot is too large to store is still found by its IMEI.
      */
     static String[] reportedImeis(JsonNode tel) {
-        JsonNode imeis = tel == null ? null : tel.path("identity").path("imei");
-        if (imeis == null || !imeis.isArray()) {
+        return reportedIdentifiers(tel, "imei", REPORTED_IMEI, MAX_REPORTED_IMEIS);
+    }
+
+    /** ICCIDs this check-in reports for SIM search; do not log the identifiers. */
+    static String[] reportedIccids(JsonNode tel) {
+        return reportedIdentifiers(tel, "iccid", SIM_HISTORY_ICCID, MAX_SIM_HISTORY_ICCIDS);
+    }
+
+    private static String[] reportedIdentifiers(JsonNode tel, String field, Pattern pattern, int limit) {
+        JsonNode identifiers = tel == null ? null : tel.path("identity").path(field);
+        if (identifiers == null || !identifiers.isArray()) {
             return null;
         }
         List<String> found = new ArrayList<>();
-        for (JsonNode imei : imeis) {
-            if (imei.isTextual() && REPORTED_IMEI.matcher(imei.textValue()).matches()) {
-                found.add(imei.textValue());
-                if (found.size() == MAX_REPORTED_IMEIS) {
+        for (JsonNode identifier : identifiers) {
+            if (identifier.isTextual() && pattern.matcher(identifier.textValue()).matches()) {
+                found.add(identifier.textValue());
+                if (found.size() == limit) {
                     break;
                 }
             }

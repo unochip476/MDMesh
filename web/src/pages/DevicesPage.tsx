@@ -384,7 +384,7 @@ export function DevicesPage() {
 
   // Server-side search (debounced) and agent-version filter: the list is one request of up to 1000, so the query and
   // agent version go to the API too. Until that answer arrives the loaded list is filtered here; after it, the server's
-  // matches are shown (it also matches serial, model, IMEI, group names and devices past the first 1000).
+  // matches are shown (it also matches serial, model, IMEI, ICCID, group names and devices past the first 1000).
   // useDevices applies only the latest request's answer and reports which search it answers (serverQuery, serverAgentVersion).
   const requested = useRef({ value: '', agentVersion: '' });
   const prevSearch = useRef({ q: '', agentVersion: 'all' });
@@ -457,7 +457,7 @@ export function DevicesPage() {
           if (lvl === undefined || lvl >= LOW_BATTERY_THRESHOLD) return false;
         }
         if (textFilter) {
-          const hay = [d.number, d.description, d.serial, d.imei, d.info?.imei, ...(d.reportedImeis ?? []), d.phone, configName(d), ...(d.groups ?? []).map((g) => g.name)]
+          const hay = [d.number, d.description, d.serial, d.imei, d.info?.imei, ...(d.reportedImeis ?? []), ...(d.reportedIccids ?? []), d.phone, configName(d), ...(d.groups ?? []).map((g) => g.name)]
             .filter(Boolean)
             .join(' ')
             .toLowerCase();
@@ -1352,7 +1352,7 @@ export function DevicesPage() {
         <div className="v2-devices-search">
           <SearchInput
             aria-label="Search devices"
-            placeholder="Name, number, IMEI or configuration"
+            placeholder="Name, number, IMEI, ICCID or configuration"
             value={q}
             onChange={setQ}
           />

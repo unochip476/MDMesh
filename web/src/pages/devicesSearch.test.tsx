@@ -5,6 +5,7 @@ import type { DeviceView } from '../api/devices';
 import { renderInConsole, settled, stubApi } from '../test/console';
 
 const IMEI = '359881234567890';
+const ICCID = '0012345678901234567';
 const main = () => within(screen.getByRole('main'));
 // Where each agent generation puts the IMEI in the device list: set by an admin, legacy agent info, or the IMEIs the
 // current agent reported (one per SIM slot).
@@ -12,9 +13,11 @@ const imeiFields = {
   manual: { imei: IMEI },
   legacy: { info: { imei: IMEI } },
   current: { reportedImeis: ['359889876543210', IMEI] },
+  iccid: { reportedIccids: ['0098765432101234567', ICCID] },
 } satisfies Record<string, Partial<DeviceView>>;
 
-describe.each(['manual', 'legacy', 'current'] as const)('device search by %s IMEI', (source) => {
+describe.each(['manual', 'legacy', 'current', 'iccid'] as const)('device search by %s identifier', (source) => {
+  const identifier = source === 'iccid' ? ICCID : IMEI;
   it('finds a server match outside the initially loaded page', async () => {
     const fetch = stubApi((path, init) => {
       if (path.endsWith('/devices/search')) {
@@ -31,15 +34,15 @@ describe.each(['manual', 'legacy', 'current'] as const)('device search by %s IME
     renderInConsole(<AppRoutes />, { path: '/devices' });
     await main().findByText('Office');
     expect(main().queryByText('Remote device')).toBeNull();
-    fireEvent.change(main().getByRole('searchbox', { name: 'Search devices' }), { target: { value: IMEI } });
+    fireEvent.change(main().getByRole('searchbox', { name: 'Search devices' }), { target: { value: identifier } });
     await main().findByText('Remote device');
     await settled();
     expect(main().queryByText('Office')).toBeNull();
     expect(fetch.mock.calls.some(([path, init]) => String(path).endsWith('/devices/search') &&
-      (JSON.parse(String(init?.body)) as { value: string }).value === IMEI)).toBe(true);
+      (JSON.parse(String(init?.body)) as { value: string }).value === identifier)).toBe(true);
   });
 
-  it.each([IMEI, '1234567'])('matches %s immediately and after the server answers', async (query) => {
+  it.each([identifier, '1234567'])('matches %s immediately and after the server answers', async (query) => {
     const target: DeviceView = {
       id: 1, number: 'TEST-1', description: 'Reception', lastUpdate: Date.now(),
       ...imeiFields[source],
