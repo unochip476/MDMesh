@@ -1049,6 +1049,18 @@
   "devices.event.launchersUnhidden": {
     "defaultMessage": "Hidden launchers shown again"
   },
+  "devices.event.simAdded": {
+    "defaultMessage": "SIM added"
+  },
+  "devices.event.simChanged": {
+    "defaultMessage": "SIM inventory changed"
+  },
+  "devices.event.simInventoryBaseline": {
+    "defaultMessage": "SIM inventory recorded"
+  },
+  "devices.event.simRemoved": {
+    "defaultMessage": "SIM removed or deactivated"
+  },
   "devices.exportCsv.button": {
     "defaultMessage": "Export CSV"
   },

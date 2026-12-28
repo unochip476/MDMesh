@@ -804,4 +804,62 @@ public class DeviceHistoryOnDeleteTest {
             SecurityContext.release();
         }
     }
+
+    @Test
+    public void confirmedSimTransitionsAreStoredOnceInTheExistingDeviceTimeline() throws Exception {
+        String number = "sim-history-" + UUID.randomUUID();
+        String other = number + "-other";
+        for (String n : new String[]{number, other}) {
+            sql("INSERT INTO " + schema + ".devices (number, customerId, configurationId, lastUpdate) "
+                    + "VALUES ('" + n + "', " + customerId + ", " + configurationId + ", 0)");
+        }
+
+        String a = "0012345678901234567", b = "0098765432101234567";
+        AgentCommandDAO dao = injector.getInstance(AgentCommandDAO.class);
+
+        simHistoryCheckIn(dao, number, 1000L,
+                "{\"identity\":{\"iccid\":[\"" + a + "\"]}}");
+        assertTrue(dao.listEvents(number, 0, 100).isEmpty());
+
+        observeSimHistory(dao, number, a, 2000L);
+        observeSimHistory(dao, number, "", 3000L);
+        observeSimHistory(dao, number, null, 34000L);
+        observeSimHistory(dao, number, "", 35000L);
+        assertEquals(1, dao.listEvents(number, 0, 100).size());
+
+        observeSimHistory(dao, number, "", 65000L);
+        observeSimHistory(dao, number, "", 66000L);
+        dao.observeSimInventory(number, a, 65000L);
+        observeSimHistory(dao, number, b, 67000L);
+        observeSimHistory(dao, number, b, 97000L);
+        observeSimHistory(dao, number, a, 98000L);
+        observeSimHistory(dao, number, a, 128000L);
+
+        java.util.List<com.hmdm.persistence.domain.DeviceEvent> events =
+                dao.listEvents(number, 0, 100);
+        assertEquals(4, events.size());
+        assertEquals("simChanged", events.get(0).getType());
+        assertEquals("simAdded", events.get(1).getType());
+        assertEquals("simRemoved", events.get(2).getType());
+        assertEquals("simInventoryBaseline", events.get(3).getType());
+        assertTrue(events.get(0).getDetail().contains(a));
+        assertTrue(events.get(0).getDetail().contains(b));
+        assertTrue(dao.listEvents(other, 0, 100).isEmpty());
+    }
+
+    private static void simHistoryCheckIn(AgentCommandDAO dao,
+            String number, long at, String telemetry) {
+        com.hmdm.persistence.domain.DeviceState row =
+                new com.hmdm.persistence.domain.DeviceState();
+        row.setDeviceNumber(number);
+        row.setUpdatedAt(at);
+        row.setTelemetry(telemetry);
+        dao.upsertState(row);
+    }
+
+    private static void observeSimHistory(AgentCommandDAO dao,
+            String number, String value, long at) {
+        simHistoryCheckIn(dao, number, at, "{}");
+        dao.observeSimInventory(number, value, at);
+    }
 }

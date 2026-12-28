@@ -133,6 +133,13 @@ public class AgentCheckInLimitsTest {
             state = s;
             telemetry = s.getTelemetry();
         }
+        final List<String> simObservations = new ArrayList<>();
+        @Override public void observeSimInventory(String n, String value, long at) {
+            assertEquals(DEVICE, n);
+            assertEquals(state.getUpdatedAt().longValue(), at);
+            simObservations.add(value);
+        }
+
         /** Set: the database fails the Android version's write with this SQL state. */
         String androidVersionWriteFails;
         @Override public void updateAndroidVersion(String n, String v) {
@@ -905,5 +912,81 @@ public class AgentCheckInLimitsTest {
         String issuedAt = body.getCommands().get(0).getIssuedAt();
         assertEquals("2024-01-01T00:00:00Z", issuedAt);
         assertEquals(1_704_067_200_000L, java.time.Instant.parse(issuedAt).toEpochMilli());
+    }
+
+    @Test
+    public void onlyConsistentCompleteInventoriesAreComparable() {
+        ObjectNode tel = JsonNodeFactory.instance.objectNode();
+        ObjectNode identity = tel.putObject("identity");
+        assertNull(AgentResource.completeSimObservation(tel));
+        identity.put("simInventoryComplete", false);
+        assertNull(AgentResource.completeSimObservation(tel));
+        identity.put("simInventoryComplete", true);
+        assertEquals("", AgentResource.completeSimObservation(tel));
+        String a = "0012345678901234567", b = "0098765432101234567";
+        identity.putArray("iccid").add(b).add(a);
+        assertNull(AgentResource.completeSimObservation(tel));
+        identity.putArray("simSubscriptions").addObject().put("iccid", a);
+        assertNull(AgentResource.completeSimObservation(tel));
+        ((com.fasterxml.jackson.databind.node.ArrayNode) identity.get("simSubscriptions"))
+                .addObject().put("iccid", b);
+        assertEquals(a + "," + b, AgentResource.completeSimObservation(tel));
+        identity.putArray("iccid").add(a).add(b);
+        assertEquals(a + "," + b, AgentResource.completeSimObservation(tel));
+        ((com.fasterxml.jackson.databind.node.ArrayNode) identity.get("iccid")).add(123);
+        assertNull(AgentResource.completeSimObservation(tel));
+    }
+
+    @Test
+    public void deviceCannotSubmitServerOwnedSimEvents() {
+        checkinEvents(event("simInventoryBaseline", "fake"), event("simAdded", "fake"),
+                event("simRemoved", "fake"), event("simChanged", "fake"), event("boot", null));
+        assertEquals(Collections.singletonList("boot"), commands.events);
+    }
+    @Test
+    public void checkInPassesNewExplicitSimEvidenceToTheHistoryWriter() {
+        AgentCheckInRequest req = new AgentCheckInRequest();
+        req.setState(new AgentDeviceState());
+        ObjectNode tel = JsonNodeFactory.instance.objectNode();
+        ObjectNode identity = tel.putObject("identity");
+        req.setTelemetry(tel);
+        checkin(req);
+        assertTrue(commands.simObservations.isEmpty());
+        identity.put("simInventoryComplete", true);
+        checkin(req);
+        identity.put("simInventoryComplete", false);
+        checkin(req);
+        assertEquals(Arrays.asList("", null), commands.simObservations);
+    }
+
+    @Test
+    public void nulCorruptedIccidCannotBecomeConfirmedEvidence() {
+        AgentCheckInRequest req = new AgentCheckInRequest();
+        req.setState(new AgentDeviceState());
+        ObjectNode tel = JsonNodeFactory.instance.objectNode();
+        ObjectNode identity = tel.putObject("identity");
+        identity.put("simInventoryComplete", true);
+
+        String invalid = "0012345678901234567\0";
+        identity.putArray("iccid").add(invalid);
+        identity.putArray("simSubscriptions").addObject().put("iccid", invalid);
+
+        req.setTelemetry(tel);
+        assertEquals(Response.ResponseStatus.OK, checkin(req).getStatus());
+        assertEquals(Collections.singletonList(null), commands.simObservations);
+    }
+
+    @Test
+    public void refusedStateDoesNotAdvanceSimHistory() {
+        commands.stateWriteFails = "22001";
+
+        AgentCheckInRequest req = new AgentCheckInRequest();
+        req.setState(new AgentDeviceState());
+        ObjectNode tel = JsonNodeFactory.instance.objectNode();
+        tel.putObject("identity").put("simInventoryComplete", true);
+        req.setTelemetry(tel);
+
+        assertEquals(Response.ResponseStatus.OK, checkin(req).getStatus());
+        assertTrue(commands.simObservations.isEmpty());
     }
 }

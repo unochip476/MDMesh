@@ -105,6 +105,9 @@ public class AgentResource {
      */
     private static final int MAX_REPORTED_IMEIS = 4;
     private static final Pattern REPORTED_IMEI = Pattern.compile("[!-~]{1,32}");
+
+    private static final int MAX_SIM_HISTORY_ICCIDS = 16;
+    private static final Pattern SIM_HISTORY_ICCID = Pattern.compile("[0-9]{18,22}");
     // Each result is one UPDATE. Current agents send at most 1000 per check-in; the rest of a backlog follows on the
     // next ones. Past this count the server stops and reports how many it took (resultsAccepted), so the agent
     // resends the remainder rather than losing it. Older agents that send everything at once never get near it.
@@ -451,6 +454,9 @@ public class AgentResource {
             // Extract IMEIs from the raw telemetry before NUL stripping (an IMEI with NUL is invalid, not repaired).
             JsonNode rawTel = request.getTelemetry();
             row.setReportedImeis(reportedImeis(rawTel));
+            boolean explicitSimEvidence = rawTel != null
+                    && rawTel.path("identity").has("simInventoryComplete");
+            String rawSimObservation = explicitSimEvidence ? completeSimObservation(rawTel) : null;
             // Normalize NUL characters in keys and values BEFORE writing server-owned fields or enforcing Do not track,
             // so key collisions (e.g. "publicIp\0", "dynamic\0", "location\0") cannot overwrite publicIp or bypass privacy policy.
             JsonNode tel = AgentTelemetrySanitizer.stripNul(rawTel);
@@ -471,7 +477,13 @@ public class AgentResource {
             }
             row.setTelemetry(sanitized.getTelemetryJson());
             row.setUpdatedAt(clock.millis());
-            unlessRefused(deviceNumber, "state", () -> commandDAO.upsertState(row));
+            boolean stateStored = unlessRefused(deviceNumber, "state", () -> commandDAO.upsertState(row));
+            if (stateStored && explicitSimEvidence && sanitized.getTelemetryJson() != null) {
+                String observation = java.util.Objects.equals(rawSimObservation, completeSimObservation(tel))
+                        ? rawSimObservation : null;
+                unlessRefused(deviceNumber, "simInventory",
+                        () -> commandDAO.observeSimInventory(deviceNumber, observation, row.getUpdatedAt()));
+            }
             // Mirror the Android version into the device row (infojson) so the device LIST — which
             // reads infojson->>'androidVersion', not the state table — shows it.
             if (androidRelease != null && !androidRelease.isEmpty()) {
@@ -686,7 +698,8 @@ public class AgentResource {
         String firstInvalid = null;
         for (int i = 0; i < events.size(); i++) {
             AgentTelemetryEvent e = events.get(i);
-            if (e == null || e.getType() == null || !EVENT_TYPE.matcher(e.getType()).matches()) {
+            if (e == null || e.getType() == null || !EVENT_TYPE.matcher(e.getType()).matches()
+                    || com.hmdm.persistence.domain.SimInventoryHistory.isServerEvent(e.getType())) {
                 if (invalid++ == 0) {
                     firstInvalid = e == null ? null : e.getType();
                 }
@@ -775,15 +788,17 @@ public class AgentResource {
      * never get a command. Outside any transaction, so a refused statement leaves the rest of the check-in alone. An
      * error that isn't the value's fault fails the check-in.
      */
-    private static void unlessRefused(String deviceNumber, String field, Runnable write) {
+    private static boolean unlessRefused(String deviceNumber, String field, Runnable write) {
         try {
             write.run();
+            return true;
         } catch (PersistenceException ex) {
             if (!isDataError(ex)) {
                 throw ex;
             }
             warnIgnored("Device " + deviceNumber, field, "refused by the database (SQL state "
                     + sqlState(ex).orElse(null) + ")");
+            return false;
         }
     }
 
@@ -997,6 +1012,33 @@ public class AgentResource {
             }
         }
         return found.isEmpty() ? null : found.toArray(new String[0]);
+    }
+
+    /** Canonical complete active ICCID set. Null means no reliable evidence; "" is a confirmed empty report.
+     * Reject inconsistent, malformed or oversized sets rather than silently dropping identifiers. */
+    static String completeSimObservation(JsonNode tel) {
+        if (tel == null) return null;
+        JsonNode identity = tel.path("identity");
+        JsonNode marker = identity.path("simInventoryComplete");
+        if (!marker.isBoolean() || !marker.booleanValue()) return null;
+        JsonNode ids = identity.path("iccid");
+        JsonNode subscriptions = identity.path("simSubscriptions");
+        java.util.Set<String> values = completeIccids(ids, false);
+        java.util.Set<String> fromSubscriptions = completeIccids(subscriptions, true);
+        return values != null && values.equals(fromSubscriptions) ? String.join(",", values) : null;
+    }
+
+    private static java.util.Set<String> completeIccids(JsonNode array, boolean subscriptions) {
+        java.util.Set<String> values = new java.util.TreeSet<>();
+        // Kotlin serialization omits empty default lists.
+        if (array.isMissingNode()) return values;
+        if (!array.isArray() || array.size() > MAX_SIM_HISTORY_ICCIDS) return null;
+        for (JsonNode node : array) {
+            JsonNode id = subscriptions ? node.path("iccid") : node;
+            if (!id.isTextual() || !SIM_HISTORY_ICCID.matcher(id.textValue()).matches()) return null;
+            values.add(id.textValue());
+        }
+        return values;
     }
 
     /** Append a sanitized location fix to the device's breadcrumb trail. */
