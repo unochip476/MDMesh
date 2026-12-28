@@ -813,17 +813,44 @@
   "device.retryApply.notSent": {
     "defaultMessage": "Not sent"
   },
+  "device.simInventory.emergencyOnly": {
+    "defaultMessage": "Emergency calls only"
+  },
   "device.simInventory.esim": {
     "defaultMessage": "eSIM"
   },
   "device.simInventory.iccid": {
     "defaultMessage": "ICCID: {iccid}"
   },
+  "device.simInventory.inService": {
+    "defaultMessage": "In service"
+  },
   "device.simInventory.label": {
     "defaultMessage": "{slot} · {carrier} · {kind}"
   },
+  "device.simInventory.no": {
+    "defaultMessage": "No"
+  },
+  "device.simInventory.notRegistered": {
+    "defaultMessage": "Not registered"
+  },
+  "device.simInventory.outOfService": {
+    "defaultMessage": "No voice service"
+  },
   "device.simInventory.physical": {
     "defaultMessage": "Physical SIM"
+  },
+  "device.simInventory.powerOff": {
+    "defaultMessage": "Radio off"
+  },
+  "device.simInventory.registered": {
+    "defaultMessage": "Registered"
+  },
+  "device.simInventory.serviceLabel": {
+    "defaultMessage": "{slot} · Service"
+  },
+  "device.simInventory.serviceSummary": {
+    "defaultMessage": "Voice: {voice} · Data: {data} · Roaming: {roaming}"
   },
   "device.simInventory.sim": {
     "defaultMessage": "SIM {number}"
@@ -837,11 +864,17 @@
   "device.simInventory.unavailable": {
     "defaultMessage": "Unavailable"
   },
+  "device.simInventory.unknown": {
+    "defaultMessage": "Unknown"
+  },
   "device.simInventory.unknownCarrier": {
     "defaultMessage": "Unknown carrier"
   },
   "device.simInventory.unknownType": {
     "defaultMessage": "Unknown type"
+  },
+  "device.simInventory.yes": {
+    "defaultMessage": "Yes"
   },
   "device.sync.failed": {
     "defaultMessage": "Sync failed"

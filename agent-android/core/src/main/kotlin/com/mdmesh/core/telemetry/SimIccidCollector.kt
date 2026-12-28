@@ -9,6 +9,7 @@ import android.os.Build
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import com.mdmesh.proto.SimServiceInfo
 import com.mdmesh.proto.SimSubscriptionInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -89,6 +90,8 @@ class SimIccidCollector internal constructor(
                 subscriptionId = it.subscriptionId,
                 embedded = it.embedded,
                 carrierName = it.carrierName,
+                service = it.subscriptionId?.let { id -> SimServiceCollector.read(tm, id) }
+                    ?: SimServiceInfo(),
             )
         }
         return SimInventoryObservation(sims, complete)

@@ -53,6 +53,19 @@ data class SimSubscriptionInfo(
     val subscriptionId: Int? = null,
     val embedded: Boolean? = null,
     val carrierName: String? = null,
+    /** Absent on older agents; an empty object means the service state could not be read. */
+    val service: SimServiceInfo? = null,
+)
+
+/** Per-subscription network status, independent of ICCID availability. No location data. */
+@Serializable
+data class SimServiceInfo(
+    /** inService | outOfService | emergencyOnly | powerOff; null when unknown. */
+    val voiceState: String? = null,
+    /** Registration in the cellular packet-switched domain, not internet reachability. */
+    val dataRegistered: Boolean? = null,
+    /** Android's roaming indicator; null when no registration is known. */
+    val roaming: Boolean? = null,
 )
 
 @Serializable

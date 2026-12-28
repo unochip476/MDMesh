@@ -52,6 +52,45 @@ describe('SIM inventory core rail group', () => {
     expect(screen.getByText('ICCID: 8939098765432101234')).toBeTruthy();
   });
 
+  it('shows independent voice, data and roaming states per subscription', () => {
+    render(inventory([
+      {
+        slotIndex: 0,
+        service: {
+          voiceState: 'inService',
+          dataRegistered: true,
+          roaming: false,
+        },
+      },
+      {
+        slotIndex: 1,
+        service: {
+          voiceState: 'outOfService',
+          dataRegistered: false,
+        },
+      },
+    ]));
+
+    expect(screen.getByText('Slot 1 · Service')).toBeTruthy();
+    expect(screen.getByText('Slot 2 · Service')).toBeTruthy();
+    expect(screen.getByText('Voice: In service · Data: Registered · Roaming: No')).toBeTruthy();
+    expect(screen.getByText('Voice: No voice service · Data: Not registered · Roaming: Unknown')).toBeTruthy();
+  });
+
+  it('keeps unavailable service distinct from explicitly negative states', () => {
+    render(inventory([
+      { slotIndex: 0, service: {} },
+      { slotIndex: 1 },
+      { slotIndex: 2, service: 'invalid' },
+      { slotIndex: 3, service: { voiceState: 'powerOff' } },
+    ]));
+
+    expect(screen.getByText('Voice: Unknown · Data: Unknown · Roaming: Unknown')).toBeTruthy();
+    expect(screen.getByText('Voice: Radio off · Data: Unknown · Roaming: Unknown')).toBeTruthy();
+    expect(screen.queryByText('Slot 2 · Service')).toBeNull();
+    expect(screen.queryByText('Slot 3 · Service')).toBeNull();
+  });
+
   it('omits rows when telemetry or subscriptions are unavailable', () => {
     expect(rows(null)).toEqual([]);
     expect(rows(undefined)).toEqual([]);
@@ -101,7 +140,13 @@ describe('SIM inventory in the Telemetry tab', () => {
           identity: {
             iccid: ['8939012345678901234'],
             simSubscriptions: [
-              { slotIndex: 0, carrierName: 'Test Operator', embedded: false, iccid: '8939012345678901234' },
+              {
+                slotIndex: 0,
+                carrierName: 'Test Operator',
+                embedded: false,
+                iccid: '8939012345678901234',
+                service: { voiceState: 'emergencyOnly', dataRegistered: false },
+              },
               { slotIndex: 1, carrierName: 'Backup eSIM', embedded: true, iccid: null },
             ],
           },
@@ -113,6 +158,9 @@ describe('SIM inventory in the Telemetry tab', () => {
     expect(within(simCard).getByText('ICCID: 8939012345678901234')).toBeTruthy();
     expect(within(simCard).getByText('Slot 2 · Backup eSIM · eSIM')).toBeTruthy();
     expect(within(simCard).getByText('ICCID: Unavailable')).toBeTruthy();
+    expect(within(simCard).getByText(
+      'Voice: Emergency calls only · Data: Not registered · Roaming: Unknown',
+    )).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Other' })).toBeNull();
   });
 
